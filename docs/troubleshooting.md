@@ -38,6 +38,13 @@ See [audio-pipeline.md](audio-pipeline.md) for the full architecture. Quick chec
 - **Firewall:** If Moonlight shows "Starting control stream establishment" then fails, or Sunshine logs "Initial Ping Timeout", open the Sunshine and Buddy ports (see **Firewall** below).
 - Buddy (MoonDeck): default port **59999** (TCP).
 
+## "Slow connection to PC" / "Connection terminated, Error code: -1" mid-stream
+
+Moonlight raises both when video packets stop arriving. Moonlight prints the share of frames lost to the network ("Frames dropped by your network connection: N%") when it exits.
+
+1. **Host priority.** Sunshine logging `setpriority failed for nice -10: Permission denied` means its threads run at nice 0 and a CPU-heavy game can delay them. `streamdeck-sunshine.service` sets `LimitNICE=-15` for this. Check with `grep "Max nice" /proc/$(pgrep -x sunshine)/limits` (expect `35`) and `ps -L -o ni,comm -p $(pgrep -x sunshine)`.
+2. **Client Wi-Fi.** Ping the Deck from the host during the stream (`ping -D -O -i 0.2 <deck-ip>`). Loss there, with clean pings host → router, puts the fault on the Wi-Fi hop. On the Deck, `journalctl | grep CTRL-EVENT-BEACON-LOSS` shows the radio losing the access point.
+
 ## Firewall (Initial Ping Timeout / control stream establishment)
 
 **First check:** If the test summary **Post-connection port state** shows `UDP 47999: (none)` (and other Sunshine UDP as (none)), Sunshine never bound those ports because the **app (MoonDeckStream) exited** — fix the app exit (see "Desktop streams but MoonDeckStream fails"); opening firewall will not help.
