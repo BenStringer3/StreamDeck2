@@ -1,18 +1,17 @@
 # Sunshine configuration for Stream Deck streaming
-# Capture method: X11 capture backend (XCB)
-# This captures the dedicated Xorg display :99
-capture = x11
+# Capture method (install.sh, from STREAM_BACKEND): wlr captures the headless sway output
+# (streamdeck-sway); x11 captures the dedicated dummy-driver Xorg display :99 (streamdeck-xorg).
+capture = __CAPTURE__
 
-# X11 display to capture (must match systemd service DISPLAY)
-# This is the dedicated streaming display, isolated from desktop session
+# X11 display to capture with capture = x11 (must match the Xorg unit's DISPLAY)
 x11_display = :99
 
 # Encoder: NVIDIA NVENC hardware encoding
 encoder = nvenc
 
-# GPU for NVENC (PCI bus id). Replace with your GPU's Bus:Device.Function (hex).
-# Find with: nvidia-smi -q | grep "Bus Id" or lspci | grep -i nvidia (format 0000:BB:DD.F → 00000000:BB:DD.F).
-# Install substitutes __ADAPTER_NAME__ from ADAPTER_NAME env or leaves this default.
+# GPU for NVENC. capture = x11: PCI bus id (find with nvidia-smi -q | grep "Bus Id", format
+# 00000000:BB:DD.F). capture = wlr: the GPU's DRM render node (e.g. /dev/dri/renderD128).
+# Install substitutes __ADAPTER_NAME__ from ADAPTER_NAME env or detects it.
 adapter_name = __ADAPTER_NAME__
 
 # Log directory (must be writable by stream user)

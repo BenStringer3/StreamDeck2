@@ -16,8 +16,9 @@ Logs are collected automatically (install and test-full-cycle both run `collect-
 Common issues:
 
 1. **Xorg not starting**: Check NVIDIA driver, `journalctl -u streamdeck-xorg`, and `/etc/X11/xorg.conf.d/99-streamdeck.conf` (dummy driver + modeline).
-2. **Sunshine can't see display**: Verify `DISPLAY=:99` is set correctly
-3. **Encoder init fails**: Check NVENC availability with `nvidia-smi`
+2. **Sunshine can't see display**: Verify `DISPLAY=:99` is set correctly (Xorg backend). On sway: `Fatal: Unable to find display or encoder` means Sunshine started before sway's output; `Failed to open DRM render node` means `adapter_name` is not a `/dev/dri/renderD*` path.
+3. **sway backend: game never appears / Wine hangs at start**: sway's output is in `journalctl _COMM=sway _UID=$(id -u streamdeck)`, not the unit journal. `/run/streamdeck-sway/display` must hold the Xwayland display; `BUDDY_USER` needs both the `xhost` grant and write access to `/tmp/.X11-unix/X<N>` (sway's config does both), otherwise Wine's desktop process deadlocks.
+4. **Encoder init fails**: Check NVENC availability with `nvidia-smi`
 4. **Buddy not running**: Start with `systemctl --user start moondeckbuddy.service` (as your desktop user, not root). If autostart was never set up: `MoonDeckBuddy --enable-autostart` then `systemctl --user enable --now moondeckbuddy.service`. See [docs/installing.md](installing.md) for BUDDY_USER.
 5. **First pairing**: Pairing and general behaviour are described in the [MoonDeck plugin docs](https://github.com/FrogTheFrog/moondeck); the plugin explicitly requires Buddy installed on the host
 
@@ -196,3 +197,22 @@ Desktop isolation passes (trackpad doesn't move PC cursor), but no input works o
 ## Resolution / scaling (black borders, wrong size)
 
 Set Moonlight display resolution to native where possible. Be aware of external display being primary on the Deck.
+
+## Per-game app: game keeps running after the stream ends
+
+The client left the stream without quitting the app, or the command escaped Sunshine's process tracking.
+
+1. **Client disconnected without quitting:** the app keeps running so the client can resume, and `streamdeck-idle-quit.service` stops it after 30 minutes with no client streaming. `journalctl -u streamdeck-idle-quit` logs when the idle timer starts and when it stops a game. To end games at once when the stream ends, enable *Quit app after stream* in Moonlight (`quitAppAfter=true` in `Moonlight.conf`). If the game is still running long after the timeout, check that the service is active, and that `nvidia-smi --query-gpu=encoder.stats.sessionCount --format=csv` reads 0: any other NVENC user (OBS, a desktop recorder) counts as a streaming client.
+2. **Daemonising command:** the app's command must stay in the foreground. A launcher that hands off and exits (for example `steam steam://rungameid/...`) leaves the game outside Sunshine's process group, so quit stops only the launcher. Check `per-game-apps.txt` in the log bundle for the command, and `ps -o pid,ppid,args` to see whether the game's parent chain reaches Sunshine.
+3. **Game swallows SIGTERM:** Sunshine stops the app with SIGTERM, then terminates it after `exit-timeout`. A program linked against SDL (SDL2/SDL3) gets SDL's default SIGINT/SIGTERM handlers, which only queue an SDL quit event. If the program never reads that event (e.g. RPCS3, which uses SDL only for controller input), SIGTERM does nothing: `grep SigCgt /proc/<pid>/status` shows bit 15 set. Launch it with `SDL_NO_SIGNAL_HANDLERS=1` so SIGTERM keeps its default action.
+
+## Per-game app: host suspends mid-stream
+
+While a per-game app runs, `systemd-inhibit --list` must show a `block` sleep lock from `STREAM_USER` (`Who: streamdeck`, `Why: streaming`). If it is missing:
+
+- `/etc/polkit-1/rules.d/50-streamdeck-inhibit.rules` is absent, i.e. `install.sh` ran without `games.json`. Without the rule, logind refuses the lock for Sunshine (it runs outside a login session) and the app fails to start, with a polkit "Access denied" error in the app log (`~STREAM_USER/.config/sunshine/<name>.log`).
+- The host's suspend policy ignores inhibitors. It must treat `block` sleep inhibitors as "do not suspend".
+
+## Per-game app: game runs but ignores the controller
+
+Without Steam in the launch path there is no Steam Input virtual pad. The game sees Sunshine's virtual controller directly; on Linux it enumerates as **"Xbox Series X Controller"** (SDL) / `Sunshine (libvirtualhid) X-Box Series Controller` (evdev). Bind the game to that device. For RPCS3, use the **SDL** handler with device `Xbox Series X Controller 1`. SDL maps by button role, so the bindings don't depend on the virtual device's evdev codes.
