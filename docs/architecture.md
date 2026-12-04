@@ -10,6 +10,17 @@ The host runs a **dedicated Xorg session** on a separate display number (default
 - **MoonDeck Buddy** and **Steam** run as **`BUDDY_USER`** (default: the user who ran `sudo ./install.sh`, overridable with `BUDDY_USER=…`). Buddy is started via **systemd user** units: `install.sh` writes a **`moondeckbuddy.service.d` override** with **`NO_GUI=1`** and **`TMPDIR=/tmp`** (Buddy must not depend on the desktop compositor for the headless stream path; `TMPDIR` aligns shared-memory IPC with MoonDeckStream). It also runs **`systemctl --user enable --now moondeckbuddy-gui-session.service`** when configuring Buddy (upstream unit shipped with Buddy; harmless if missing).
 - **MoonDeckStream** is the Sunshine “app” you connect to from Moonlight. Sunshine still reads application definitions from **`apps.json`** under the stream user’s config dir (see `SUNSHINE_CONFIG_DIR` in `streamdeck-sunshine.service`). `install.sh` renders **`sunshine/apps.json.template`** → **`~STREAM_USER/.config/sunshine/apps.json`** so Sunshine starts MoonDeckStream with `sudo -u BUDDY_USER` and the correct `DISPLAY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, and `TMPDIR=/tmp` (Buddy ↔ MoonDeckStream shared-memory key path). **`/etc/sudoers.d/streamdeck-steam`** grants narrowly scoped `NOPASSWD` for that pattern.
 
+### Display backend (`STREAM_BACKEND`)
+
+| | `sway` (default) | `xorg` |
+|---|---|---|
+| Unit | `streamdeck-sway.service`: headless sway, 1280×800 output, Xwayland for games | `streamdeck-xorg.service`: dummy-driver Xorg on `STREAM_DISPLAY` + openbox |
+| Sunshine capture | `wlr`, `adapter_name` = NVIDIA render node | `x11`, `adapter_name` = PCI bus id |
+| Game frames | Stay on the GPU (Xwayland DRI3 + explicit sync) | Wine/Proton copies each frame through the CPU into the X window |
+| Moonlight input | Gamepad only (keyboard/mouse do not reach sway) | Gamepad, keyboard, mouse |
+
+On `sway`, Xwayland's display number is assigned at start: sway's config grants `BUDDY_USER` access, then writes it to `/run/streamdeck-sway/display`, and every app runs through **`streamdeck-xwayland-run`**, which sets `DISPLAY` from that file.
+
 If the distribution ships a system **`sunshine.service`**, **`install.sh` stops and disables it** so only **`streamdeck-sunshine.service`** owns the streaming ports.
 
 ## Audio

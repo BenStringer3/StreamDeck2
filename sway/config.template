@@ -1,0 +1,13 @@
+# Headless sway for Sunshine (capture = wlr). Games run on its Xwayland as X11 clients; their
+# Vulkan present stays on the GPU (DRI3 + explicit sync), unlike the dummy-driver Xorg, where
+# Wine/Proton copies every frame through the CPU.
+output HEADLESS-1 mode 1280x800@60Hz position 0 0
+xwayland force
+default_border none
+default_floating_border none
+# Games run as __BUDDY_USER__: let its X clients in (xhost; Wine also needs write access to the
+# socket file, which wlroots creates 0755), then publish the display number Xwayland got
+# (streamdeck-xwayland-run reads it). Publishing last means no app starts before access is granted.
+exec sh -c 'until xhost +si:localuser:__BUDDY_USER__; do sleep 0.2; done; chmod 0777 "/tmp/.X11-unix/X${DISPLAY#:}"; echo "$DISPLAY" > /run/streamdeck-sway/display'
+# Wine shows a game's console as a window titled with the .exe path; keep it out of the picture.
+for_window [title="\.exe$"] move scratchpad

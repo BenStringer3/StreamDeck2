@@ -1,0 +1,34 @@
+[Unit]
+Description=Stream Deck headless sway (Wayland capture for Sunshine, Xwayland for games)
+Documentation=https://github.com/swaywm/sway
+# XDG_RUNTIME_DIR comes from the stream user's linger (install.sh enables it).
+Wants=user-runtime-dir@__STREAM_UID__.service
+After=user-runtime-dir@__STREAM_UID__.service
+
+[Service]
+Type=simple
+User=__STREAM_USER__
+Group=__STREAM_GROUP__
+WorkingDirectory=__STREAM_HOME__
+Environment=XDG_RUNTIME_DIR=/run/user/__STREAM_UID__
+# Virtual 1280x800 output; no seat, VT or input devices (Sunshine's virtual pad reaches games
+# directly; keyboard/mouse from Moonlight do not reach sway).
+Environment=WLR_BACKENDS=headless
+Environment=WLR_HEADLESS_OUTPUTS=1
+Environment=WLR_LIBINPUT_NO_DEVICES=1
+# Render (and give Xwayland DRI3) on the NVIDIA GPU, so Wine/Proton's Vulkan present stays on the GPU.
+Environment=WLR_RENDERER=gles2
+Environment=WLR_RENDER_DRM_DEVICE=__RENDER_NODE__
+# sway's config publishes the Xwayland display here once the buddy user can use it.
+RuntimeDirectory=streamdeck-sway
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/dbus-run-session /usr/bin/sway --unsupported-gpu
+# Ready (for streamdeck-sunshine's After=) once the display is published; After= alone only waits for exec.
+ExecStartPost=/usr/bin/timeout 30 /bin/sh -c 'until [ -s /run/streamdeck-sway/display ]; do sleep 0.2; done'
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

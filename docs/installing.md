@@ -25,7 +25,8 @@ BUDDY_USER=myuser sudo ./install.sh
 |---------------|----------------------|-------------|
 | `BUDDY_USER`  | `$SUDO_USER` | Desktop user for MoonDeck Buddy and Steam. Defaults to the user who ran `sudo ./install.sh` (`$SUDO_USER` set by sudo). If you run the installer as root without `sudo` (e.g. `su -`), set `BUDDY_USER` explicitly — it is not guessed. |
 | `STREAM_USER` | `streamdeck`         | System user that runs Sunshine and the isolated Xorg display. |
-| `STREAM_DISPLAY` | `:99`             | X11 display number for the streaming session. |
+| `STREAM_BACKEND` | `sway`           | `sway` or `xorg` display for the stream (trade-offs in [architecture.md](architecture.md#display-backend-stream_backend)). |
+| `STREAM_DISPLAY` | `:99`             | X11 display number for the streaming session (`xorg` backend). |
 | `SKIP_DEPS`   | (unset)              | Set to `1` to skip package and AUR installation (use when deps are installed manually). |
 | `ADAPTER_NAME`| (see below)          | GPU PCI id for Sunshine NVENC (optional; see **GPU / adapter_name**). |
 
@@ -101,6 +102,6 @@ nvidia-smi -q | grep "Bus Id"
 lspci | grep -i nvidia
 ```
 
-Format is `BBBB:DD:F` (Bus:Device.Function in hex). `install.sh` substitutes `ADAPTER_NAME` into `sunshine/sunshine.conf.template` (default `00000000:01:00.0` if unset). To change after install, edit `/home/<STREAM_USER>/.config/sunshine/sunshine.conf` or re-run install with `ADAPTER_NAME=…`.
+Format is `BBBB:DD:F` (Bus:Device.Function in hex). `install.sh` substitutes `ADAPTER_NAME` into `sunshine/sunshine.conf.template` (default `00000000:01:00.0` if unset; with `STREAM_BACKEND=sway` it defaults to the NVIDIA render node, e.g. `/dev/dri/renderD128`). To change after install, edit `/home/<STREAM_USER>/.config/sunshine/sunshine.conf` or re-run install with `ADAPTER_NAME=…`.
 
 Headless video uses the dummy Xorg driver with an explicit 1280×800 modeline (`xorg/99-streamdeck.conf.template`); no physical monitor is required.

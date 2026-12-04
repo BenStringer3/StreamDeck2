@@ -16,8 +16,9 @@ Logs are collected automatically (install and test-full-cycle both run `collect-
 Common issues:
 
 1. **Xorg not starting**: Check NVIDIA driver, `journalctl -u streamdeck-xorg`, and `/etc/X11/xorg.conf.d/99-streamdeck.conf` (dummy driver + modeline).
-2. **Sunshine can't see display**: Verify `DISPLAY=:99` is set correctly
-3. **Encoder init fails**: Check NVENC availability with `nvidia-smi`
+2. **Sunshine can't see display**: Verify `DISPLAY=:99` is set correctly (Xorg backend). On sway: `Fatal: Unable to find display or encoder` means Sunshine started before sway's output; `Failed to open DRM render node` means `adapter_name` is not a `/dev/dri/renderD*` path.
+3. **sway backend: game never appears / Wine hangs at start**: sway's output is in `journalctl _COMM=sway _UID=$(id -u streamdeck)`, not the unit journal. `/run/streamdeck-sway/display` must hold the Xwayland display; `BUDDY_USER` needs both the `xhost` grant and write access to `/tmp/.X11-unix/X<N>` (sway's config does both), otherwise Wine's desktop process deadlocks.
+4. **Encoder init fails**: Check NVENC availability with `nvidia-smi`
 4. **Buddy not running**: Start with `systemctl --user start moondeckbuddy.service` (as your desktop user, not root). If autostart was never set up: `MoonDeckBuddy --enable-autostart` then `systemctl --user enable --now moondeckbuddy.service`. See [docs/installing.md](installing.md) for BUDDY_USER.
 5. **First pairing**: Pairing and general behaviour are described in the [MoonDeck plugin docs](https://github.com/FrogTheFrog/moondeck); the plugin explicitly requires Buddy installed on the host
 

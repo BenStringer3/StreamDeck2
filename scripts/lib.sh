@@ -56,6 +56,18 @@ check_nvenc() {
     return 1
 }
 
+# DRM render node (/dev/dri/renderDN) of the NVIDIA GPU: Sunshine's wlr adapter and sway's renderer.
+nvidia_render_node() {
+    local node
+    for node in /sys/class/drm/renderD*; do
+        if [[ "$(basename "$(readlink -f "$node/device/driver")")" == nvidia ]]; then
+            echo "/dev/dri/$(basename "$node")"
+            return 0
+        fi
+    done
+    return 1
+}
+
 check_xorg_display() {
     local display="${1:-:99}"
     if ! DISPLAY="$display" xrandr --query &>/dev/null; then

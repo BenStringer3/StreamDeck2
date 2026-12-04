@@ -1,15 +1,15 @@
 [Unit]
 Description=Stream Deck Sunshine Server
 Documentation=https://github.com/lizardbyte/sunshine
-After=streamdeck-xorg.service
-Requires=streamdeck-xorg.service
+After=__DISPLAY_UNIT__
+Requires=__DISPLAY_UNIT__
 
 [Service]
 Type=simple
 User=__STREAM_USER__
 Group=__STREAM_GROUP__
-# Bind Sunshine to the streaming X display
-Environment="DISPLAY=__STREAM_DISPLAY__"
+# The display Sunshine captures: the sway Wayland socket, or the streaming X display (Xorg backend)
+Environment=__DISPLAY_ENV__
 # Sunshine config directory
 Environment="SUNSHINE_CONFIG_DIR=__STREAM_HOME__/.config/sunshine"
 # Sunshine log directory
