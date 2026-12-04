@@ -23,6 +23,10 @@ Environment="__VK_LAYER_NV_optimus=NVIDIA_only"
 # This avoids filesystem ACLs on /run/user/<uid>/pulse/native (fragile across reboots).
 Environment="PULSE_SERVER=tcp:127.0.0.1:4713"
 WorkingDirectory=__STREAM_HOME__
+# Sunshine raises its capture/encode/send threads to nice -10/-15 itself, then drops its
+# capabilities, so it needs the rlimit rather than CAP_SYS_NICE. Without it every thread stays at
+# nice 0 and competes with the game for CPU; late video packets then reach the client in bursts.
+LimitNICE=-15
 ExecStart=/usr/bin/sunshine
 Restart=on-failure
 RestartSec=5
