@@ -11,6 +11,9 @@ User=__STREAM_USER__
 Group=__STREAM_GROUP__
 WorkingDirectory=__STREAM_HOME__
 Environment=XDG_RUNTIME_DIR=/run/user/__STREAM_UID__
+# No PAMName=: a logind session for the stream user makes logind refuse the desktop user's
+# unattended suspend (polkit suspend-multiple-sessions), and dbus-run-session's daemon can
+# outlive the service in that session's scope, keeping omarchy awake.
 # Virtual 1280x800 output; no seat, VT or input devices (Sunshine's virtual pad reaches games
 # directly; keyboard/mouse from Moonlight do not reach sway).
 Environment=WLR_BACKENDS=headless
