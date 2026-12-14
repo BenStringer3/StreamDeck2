@@ -68,6 +68,41 @@ nvidia_render_node() {
     return 1
 }
 
+# Sunshine's virtual input devices (libvirtualhid): "libvirtualhid *" for its keyboard, mice,
+# touchscreen and pen tablet, created when Sunshine starts, and "Sunshine (libvirtualhid) *" for the
+# gamepad of each client controller. The same names as
+# udev/85-streamdeck-sunshine-input-isolation.rules.template and xorg/99-streamdeck.conf.template.
+# Sunshine chooses the names: a release that renames its devices needs all three updated, and
+# install.sh's health check fails until they are.
+
+# is_sunshine_pad <device name>: the name is one of Sunshine's virtual gamepads.
+is_sunshine_pad() {
+    case "$1" in
+        "Sunshine (libvirtualhid) "*) return 0 ;;
+    esac
+    return 1
+}
+
+# is_sunshine_input <device name>: the name is one of Sunshine's virtual input devices.
+is_sunshine_input() {
+    case "$1" in
+        "libvirtualhid "*) return 0 ;;
+    esac
+    is_sunshine_pad "$1"
+}
+
+# sunshine_input_events: "<eventN><TAB><name>" per event node of Sunshine's virtual input devices.
+sunshine_input_events() {
+    local dev name
+    for dev in /sys/class/input/event*; do
+        [[ -r "$dev/device/name" ]] || continue
+        name="$(<"$dev/device/name")"
+        if is_sunshine_input "$name"; then
+            printf '%s\t%s\n' "${dev##*/}" "$name"
+        fi
+    done
+}
+
 check_xorg_display() {
     local display="${1:-:99}"
     if ! DISPLAY="$display" xrandr --query &>/dev/null; then

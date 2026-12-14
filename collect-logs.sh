@@ -281,21 +281,16 @@ ls -la /dev/input/by-id/ > "$LOG_DIR/input-devices.txt" 2>&1 || true
 # Sunshine virtual input device udev tags (seat/uaccess cause input leakage to desktop)
 log_info "Collecting Sunshine input device udev tags..."
 {
-    for name in "Mouse passthrough" "Mouse passthrough (absolute)" "Keyboard passthrough" \
-                "Touch passthrough" "Pen passthrough" "Sunshine X-Box One (virtual) pad"; do
-        parent_path=$(grep -rl "^${name}$" /sys/devices/virtual/input/*/name 2>/dev/null | head -1 || true)
-        if [[ -n "$parent_path" ]]; then
-            parent_dir=$(dirname "$parent_path")
-            echo "=== $name ($(basename "$parent_dir")) ==="
-            udevadm info -q all "$parent_dir" 2>/dev/null | grep -E '^E: (TAGS|CURRENT_TAGS|ID_INPUT|ID_SEAT)=' || echo "(no relevant properties)"
-            event_dev=$(find "$parent_dir" -maxdepth 1 -name 'event*' -printf '%f\n' 2>/dev/null | head -1)
-            if [[ -n "$event_dev" ]]; then
-                echo "  Event device: /dev/input/$event_dev"
-                ls -la "/dev/input/$event_dev" 2>/dev/null || true
-                getfacl "/dev/input/$event_dev" 2>/dev/null | grep -v '^#' | grep -v '^$' || true
-            fi
-        fi
-    done
+    while IFS=$'\t' read -r event_dev name; do
+        [[ -n "$event_dev" ]] || continue
+        parent_dir=$(readlink -f "/sys/class/input/$event_dev/device")
+        echo "=== $name ($(basename "$parent_dir")) ==="
+        udevadm info -q all "$parent_dir" 2>/dev/null | grep -E '^E: (TAGS|CURRENT_TAGS|ID_INPUT|ID_SEAT)=' || echo "(no relevant properties)"
+        echo "  Event device: /dev/input/$event_dev"
+        udevadm info -q property "/dev/input/$event_dev" 2>/dev/null | grep -E '^LIBINPUT_IGNORE_DEVICE=' || echo "  LIBINPUT_IGNORE_DEVICE not set (reaches the desktop)"
+        ls -la "/dev/input/$event_dev" 2>/dev/null || true
+        getfacl "/dev/input/$event_dev" 2>/dev/null | grep -v '^#' | grep -v '^$' || true
+    done <<< "$(sunshine_input_events)"
 } > "$LOG_DIR/sunshine-input-udev-tags.txt" 2>&1 || true
 
 # When run with sudo, make logs/ and this run owned by invoking user so next run without sudo can create new dirs

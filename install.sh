@@ -661,6 +661,26 @@ else
     HEALTH_FAILED=1
 fi
 
+# Input isolation: Sunshine creates its keyboard and mice when it starts. Each must carry the udev
+# rule's LIBINPUT_IGNORE_DEVICE, or the desktop compositor takes Moonlight's input. No device at
+# all means Sunshine renamed them: update the patterns in scripts/lib.sh and the udev/Xorg templates.
+SUNSHINE_EVENTS="$(sunshine_input_events)"
+LEAKING=""
+while IFS=$'\t' read -r event name; do
+    [[ -n "$event" ]] || continue
+    props="$(udevadm info -q property "/dev/input/$event")"
+    grep -qx 'LIBINPUT_IGNORE_DEVICE=1' <<< "$props" || LEAKING+=" $event ($name)"
+done <<< "$SUNSHINE_EVENTS"
+if [[ -z "$SUNSHINE_EVENTS" ]]; then
+    log_error "✗ No Sunshine input device named \"libvirtualhid *\" (scripts/lib.sh); Sunshine's names are in /sys/class/input/event*/device/name"
+    HEALTH_FAILED=1
+elif [[ -n "$LEAKING" ]]; then
+    log_error "✗ Sunshine input devices reach the desktop (no LIBINPUT_IGNORE_DEVICE):$LEAKING"
+    HEALTH_FAILED=1
+else
+    log_info "✓ Sunshine input devices hidden from the desktop: $(cut -f2 <<< "$SUNSHINE_EVENTS" | paste -sd, -)"
+fi
+
 # Idle quit check (per-game apps only)
 if [[ -f "$GAMES_JSON" ]]; then
     if systemctl is-active --quiet streamdeck-idle-quit.service; then
