@@ -170,10 +170,11 @@ The install also sets Buddy's `steam_exec_override` to `/usr/local/bin/steam-hea
 
 Moonlight client input (trackpad, mouse, keyboard) from the Steam Deck leaks into the PC desktop session — moving the PC cursor, typing on the PC, etc. The reverse (PC mouse on the stream) does not happen.
 
-**Root cause:** Hyprland (or any Wayland compositor) uses libinput to enumerate input devices via udev, filtering on `ID_INPUT=1`. For each device discovered, wlroots calls logind's `TakeDevice`, which opens the device **as root** — completely bypassing file permissions (GROUP/MODE) and ACLs. logind passes the fd to the compositor. Sunshine's virtual passthrough devices (`Mouse passthrough`, `Keyboard passthrough`, etc.) have `ID_INPUT=1` set by systemd's `60-input-id.rules`, so libinput detects them and Hyprland receives input.
+**Root cause:** Hyprland (or any Wayland compositor) uses libinput to enumerate input devices via udev, filtering on `ID_INPUT=1`. For each device discovered, wlroots calls logind's `TakeDevice`, which opens the device **as root** — completely bypassing file permissions (GROUP/MODE) and ACLs. logind passes the fd to the compositor. Sunshine's virtual devices (`libvirtualhid Keyboard`, `libvirtualhid Mouse`, …, and `Sunshine (libvirtualhid) <controller>` per gamepad) have `ID_INPUT=1` set by systemd's `60-input-id.rules`, so libinput detects them and Hyprland receives input.
 
 **Diagnose:** In the test summary / `input-pipeline-summary.txt`:
-- `FAIL: Desktop has Sunshine input devices open (trackpad moves PC cursor)` confirms the leak.
+- `install.sh`'s health check `✗ Sunshine input devices reach the desktop` (or `✗ No Sunshine input device named …`: Sunshine renamed its devices; update the patterns in `scripts/lib.sh`, the udev rule and the Xorg template) or `FAIL: Desktop has Sunshine input devices open (trackpad moves PC cursor)` confirms the leak.
+- `hyprctl devices` listing `libvirtualhid-*` devices confirms it on Hyprland.
 - `lsof /dev/input/eventN` showing `Hyprland` (or your compositor) confirms the fd leak.
 - `udevadm info -q property /sys/devices/virtual/input/inputN/eventM` — if `LIBINPUT_IGNORE_DEVICE` is missing or not `1`, the fix is not applied.
 
@@ -189,7 +190,7 @@ Desktop isolation passes (trackpad doesn't move PC cursor), but no input works o
 
 **Diagnose:** In the test summary / `input-pipeline-summary.txt`:
 - `FAIL: Xorg :99 (streamdeck) does not have Sunshine device open` confirms the problem.
-- `Xorg.99.log` will show NO "config/udev: Adding input device Mouse passthrough" lines — the devices are silently dropped before driver selection.
+- `Xorg.99.log` will show NO "config/udev: Adding input device libvirtualhid Mouse" lines — the devices are silently dropped before driver selection.
 - `udevadm info -q property /sys/devices/virtual/input/inputN/eventM | grep ID_SEAT` — if `ID_SEAT` is set to anything other than `seat0` (e.g. `stream0`), that's the cause.
 
 **Fix:** Re-run `sudo ./install.sh`. The udev rules must NOT set `ID_SEAT` on parent devices (it was previously set as defense-in-depth but causes this exact problem). The child rules set only `GROUP`, `MODE`, `LIBINPUT_IGNORE_DEVICE=1`, and `TAG+="seat"`. Verify with `sudo ./scripts/experiment-seat-tag.sh` — check that `ID_SEAT` is `(unset)` or `seat0` on all child event devices.

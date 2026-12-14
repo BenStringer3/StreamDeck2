@@ -42,7 +42,8 @@ EndSection
 
 # --- Input isolation: only Sunshine passthrough + virtual gamepad on :99 ---
 # Xorg does not treat MatchProduct "*" as a glob, so we explicitly ignore physical devices by name.
-# Then we allow only Sunshine virtual devices (passthrough + virtual gamepad). Order: allow-rules last.
+# Then we allow only Sunshine virtual devices (libvirtualhid keyboard, mice, touch, pen + gamepads).
+# Order: allow-rules last. Names as in scripts/lib.sh (is_sunshine_input).
 
 # Ignore physical / system devices (substring match; add more if you add hardware)
 Section "InputClass"
@@ -92,37 +93,37 @@ EndSection
 # property, so Xorg :99 can still open and use them via file permissions (GROUP/MODE).
 Section "InputClass"
     Identifier     "StreamDeck Sunshine mouse relative"
-    MatchProduct   "Mouse passthrough"
+    MatchProduct   "libvirtualhid Mouse"
     Driver         "evdev"
     Option         "Ignore" "false"
 EndSection
 Section "InputClass"
     Identifier     "StreamDeck Sunshine mouse absolute"
-    MatchProduct   "Mouse passthrough (absolute)"
+    MatchProduct   "libvirtualhid Mouse (Absolute)"
     Driver         "evdev"
     Option         "Ignore" "false"
 EndSection
 Section "InputClass"
     Identifier     "StreamDeck Sunshine keyboard"
-    MatchProduct   "Keyboard passthrough"
+    MatchProduct   "libvirtualhid Keyboard"
     Driver         "evdev"
     Option         "Ignore" "false"
 EndSection
 Section "InputClass"
     Identifier     "StreamDeck Sunshine touch"
-    MatchProduct   "Touch passthrough"
+    MatchProduct   "libvirtualhid Touchscreen"
     Driver         "evdev"
     Option         "Ignore" "false"
 EndSection
 Section "InputClass"
     Identifier     "StreamDeck Sunshine pen"
-    MatchProduct   "Pen passthrough"
+    MatchProduct   "libvirtualhid Pen Tablet"
     Driver         "evdev"
     Option         "Ignore" "false"
 EndSection
 Section "InputClass"
     Identifier     "StreamDeck Sunshine gamepad"
-    MatchProduct   "Sunshine X-Box One"
+    MatchProduct   "Sunshine (libvirtualhid)"
     Driver         "evdev"
     Option         "Ignore" "false"
 EndSection

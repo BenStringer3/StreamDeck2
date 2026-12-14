@@ -125,13 +125,12 @@ echo "" >> "$DETAIL"
 section "DEVICE DISCOVERY" >> "$DETAIL"
 SUNSHINE_DEV=""
 SUNSHINE_EVENT=""
-PRIMARY_MATCH="Sunshine X-Box One (virtual) pad"
 for dev in /sys/class/input/event*; do
     [[ -d "$dev" ]] || continue
     name=""
     [[ -f "$dev/device/name" ]] && name="$(cat "$dev/device/name")"
     echo "  $(basename "$dev"): $name" >> "$DETAIL"
-    if [[ "$name" == "$PRIMARY_MATCH" ]]; then
+    if is_sunshine_pad "$name"; then
         SUNSHINE_DEV="$dev"
         SUNSHINE_EVENT="/dev/input/$(basename "$dev")"
         break
@@ -243,52 +242,37 @@ fi
 # --- OPEN HANDLES (all Sunshine devices: mouse, keyboard, gamepad, etc.) ---
 # Who has each device matters for "cursor not moving in game" vs "linked cursor on desktop"
 section "OPEN HANDLES (all Sunshine devices)" >> "$DETAIL"
-SUNSHINE_NAMES=(
-    "Mouse passthrough"
-    "Mouse passthrough (absolute)"
-    "Keyboard passthrough"
-    "Touch passthrough"
-    "Pen passthrough"
-    "Sunshine X-Box One (virtual) pad"
-)
 X99_PIDS_ALL="$(pgrep -u "$STREAM_USER" -x Xorg 2>/dev/null || true)"
 DESKTOP_HAS_SUNSHINE=0
 FOUND_SUNSHINE_DEVICE=0
-for dev in /sys/class/input/event*; do
-    [[ -d "$dev" ]] || continue
-    [[ -f "$dev/device/name" ]] || continue
-    name="$(cat "$dev/device/name")"
-    for want in "${SUNSHINE_NAMES[@]}"; do
-        if [[ "$name" == "$want" ]]; then
-            FOUND_SUNSHINE_DEVICE=1
-            ev="/dev/input/$(basename "$dev")"
-            echo "--- $ev ($name) ---" >> "$DETAIL"
-            # Record device node perms (GROUP=STREAM_GROUP from udev expected)
-            ls -l "$ev" >> "$DETAIL" 2>/dev/null || true
-            if command -v lsof &>/dev/null; then
-                LSOF_ALL="$(sudo lsof "$ev" 2>&1)" || true
-                echo "$LSOF_ALL" >> "$DETAIL"
-                while IFS= read -r line; do
-                    [[ "$line" =~ ^(COMMAND|[[:space:]]*$) ]] && continue
-                    pid="$(echo "$line" | awk '{print $2}')"
-                    [[ "$pid" =~ ^[0-9]+$ ]] || continue
-                    comm="$(ps -o comm= -p "$pid" 2>/dev/null || echo "?")"
-                    user="$(ps -o user= -p "$pid" 2>/dev/null || echo "?")"
-                    if echo "$X99_PIDS_ALL" | grep -q "^${pid}$"; then
-                        echo "  -> PID $pid ($comm) user=$user [Xorg :99]" >> "$DETAIL"
-                    else
-                        echo "  -> PID $pid ($comm) user=$user" >> "$DETAIL"
-                        # Desktop leakage: non-root, non-stream process has Sunshine device open
-                        if [[ "$user" != "root" ]] && [[ "$user" != "$STREAM_USER" ]]; then
-                            DESKTOP_HAS_SUNSHINE=1
-                        fi
-                    fi
-                done <<< "$LSOF_ALL"
+while IFS=$'\t' read -r event name; do
+    [[ -n "$event" ]] || continue
+    FOUND_SUNSHINE_DEVICE=1
+    ev="/dev/input/$event"
+    echo "--- $ev ($name) ---" >> "$DETAIL"
+    # Record device node perms (GROUP=STREAM_GROUP from udev expected)
+    ls -l "$ev" >> "$DETAIL" 2>/dev/null || true
+    if command -v lsof &>/dev/null; then
+        LSOF_ALL="$(sudo lsof "$ev" 2>&1)" || true
+        echo "$LSOF_ALL" >> "$DETAIL"
+        while IFS= read -r line; do
+            [[ "$line" =~ ^(COMMAND|[[:space:]]*$) ]] && continue
+            pid="$(echo "$line" | awk '{print $2}')"
+            [[ "$pid" =~ ^[0-9]+$ ]] || continue
+            comm="$(ps -o comm= -p "$pid" 2>/dev/null || echo "?")"
+            user="$(ps -o user= -p "$pid" 2>/dev/null || echo "?")"
+            if echo "$X99_PIDS_ALL" | grep -q "^${pid}$"; then
+                echo "  -> PID $pid ($comm) user=$user [Xorg :99]" >> "$DETAIL"
+            else
+                echo "  -> PID $pid ($comm) user=$user" >> "$DETAIL"
+                # Desktop leakage: non-root, non-stream process has Sunshine device open
+                if [[ "$user" != "root" ]] && [[ "$user" != "$STREAM_USER" ]]; then
+                    DESKTOP_HAS_SUNSHINE=1
+                fi
             fi
-            break
-        fi
-    done
-done
+        done <<< "$LSOF_ALL"
+    fi
+done <<< "$(sunshine_input_events)"
 if [[ $DESKTOP_HAS_SUNSHINE -ne 0 ]]; then
     fail "Desktop has Sunshine input devices open (trackpad moves PC cursor)"
 elif [[ $FOUND_SUNSHINE_DEVICE -ne 0 ]]; then

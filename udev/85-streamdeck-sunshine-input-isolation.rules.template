@@ -11,30 +11,20 @@
 # evdev opens devices via file permissions (GROUP/MODE) and does NOT check LIBINPUT_IGNORE_DEVICE.
 # See 99-streamdeck.conf for InputClass Driver "evdev" config.
 #
-# Each rule uses SUBSYSTEMS/ATTRS (plural) to match child event devices (e.g. event19) by
+# The rule uses SUBSYSTEMS/ATTRS (plural) to match child event devices (e.g. event19) by
 # traversing up to the parent for the name attribute. This sets:
 #   - GROUP + MODE: file-permission access for Xorg :99 (user streamdeck)
 #   - LIBINPUT_IGNORE_DEVICE=1: hides from desktop compositor's libinput
 #   - TAG+="seat": Xorg discovers input devices by filtering for this udev tag
 #
+# Device names (Sunshine's libvirtualhid): "libvirtualhid Keyboard", "libvirtualhid Mouse",
+# "libvirtualhid Mouse (Absolute)", "libvirtualhid Touchscreen", "libvirtualhid Pen Tablet", and one
+# "Sunshine (libvirtualhid) <controller>" per client gamepad (e.g. "... X-Box Series Controller").
+# The same patterns are in scripts/lib.sh (is_sunshine_input), which
+# install.sh's health check uses to catch a Sunshine release that renames them.
+#
 # IMPORTANT: Do NOT set ID_SEAT on parent devices. 73-seat-late.rules contains
 # IMPORT{parent}="ID_SEAT" which propagates it to child event nodes. Xorg on seat0
 # silently drops any device where ID_SEAT is set to a non-seat0 value.
 
-# --- Mouse passthrough ---
-SUBSYSTEMS=="input", ATTRS{name}=="Mouse passthrough", GROUP="__STREAM_GROUP__", MODE="0660", ENV{LIBINPUT_IGNORE_DEVICE}="1", TAG+="seat"
-
-# --- Mouse passthrough (absolute) ---
-SUBSYSTEMS=="input", ATTRS{name}=="Mouse passthrough (absolute)", GROUP="__STREAM_GROUP__", MODE="0660", ENV{LIBINPUT_IGNORE_DEVICE}="1", TAG+="seat"
-
-# --- Keyboard passthrough ---
-SUBSYSTEMS=="input", ATTRS{name}=="Keyboard passthrough", GROUP="__STREAM_GROUP__", MODE="0660", ENV{LIBINPUT_IGNORE_DEVICE}="1", TAG+="seat"
-
-# --- Touch passthrough ---
-SUBSYSTEMS=="input", ATTRS{name}=="Touch passthrough", GROUP="__STREAM_GROUP__", MODE="0660", ENV{LIBINPUT_IGNORE_DEVICE}="1", TAG+="seat"
-
-# --- Pen passthrough ---
-SUBSYSTEMS=="input", ATTRS{name}=="Pen passthrough", GROUP="__STREAM_GROUP__", MODE="0660", ENV{LIBINPUT_IGNORE_DEVICE}="1", TAG+="seat"
-
-# --- Sunshine virtual gamepad ---
-SUBSYSTEMS=="input", ATTRS{name}=="Sunshine X-Box One (virtual) pad", GROUP="__STREAM_GROUP__", MODE="0660", ENV{LIBINPUT_IGNORE_DEVICE}="1", TAG+="seat"
+SUBSYSTEMS=="input", ATTRS{name}=="libvirtualhid *|Sunshine (libvirtualhid) *", GROUP="__STREAM_GROUP__", MODE="0660", ENV{LIBINPUT_IGNORE_DEVICE}="1", TAG+="seat"
