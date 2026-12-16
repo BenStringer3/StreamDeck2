@@ -1,0 +1,15 @@
+# StreamDeck stream seat (sway backend): Moonlight's keyboard and mouse reach the stream sway, and
+# only it. install.sh installs this rule only with STREAM_BACKEND=sway.
+#
+# logind creates a seat only for a "master-of-seat" device, which must be a graphics card. vkms is
+# the kernel's virtual KMS card (no hardware; loaded at boot from /etc/modules-load.d), so it gives
+# the stream seat its master. wlroots and Aquamarine ignore cards on other seats, so the desktop on
+# seat0 does not see it as a monitor.
+SUBSYSTEM=="drm", KERNEL=="card[0-9]*", KERNELS=="vkms", TAG+="seat", TAG+="master-of-seat", ENV{ID_SEAT}="seat-stream"
+
+# Sunshine's keyboard, mice, touchscreen and pen belong to the stream seat: libinput on seat0 (the
+# desktop compositor) skips them, and the stream sway's libinput takes them through its logind
+# session. Sunshine's gamepads ("Sunshine (libvirtualhid) <pad>") stay on seat0: games run as
+# BUDDY_USER and read them through seat0's access, not through the compositor.
+# 85-streamdeck-sunshine-input-isolation.rules leaves devices on this seat alone.
+SUBSYSTEMS=="input", ATTRS{name}=="libvirtualhid *", TAG+="seat", ENV{ID_SEAT}="seat-stream"

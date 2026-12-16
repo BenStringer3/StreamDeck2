@@ -35,7 +35,9 @@ collect_systemctl_status streamdeck-sunshine.service "$LOG_DIR/systemctl-sunshin
 log_info "Collecting journalctl logs..."
 collect_journalctl streamdeck-xorg.service "$LOG_DIR/journalctl-xorg.log" 200
 collect_journalctl streamdeck-sway.service "$LOG_DIR/journalctl-sway.log" 200
-# sway's own output (dbus-run-session children) lands under its command name, not the unit.
+loginctl seat-status seat-stream --no-pager > "$LOG_DIR/loginctl-seat-stream.txt" 2>&1 || true
+loginctl list-sessions --no-pager >> "$LOG_DIR/loginctl-seat-stream.txt" 2>&1 || true
+# sway runs in its logind session's scope, so its own output is under its command name, not the unit.
 journalctl _COMM=sway _UID="$(id -u "$STREAM_USER")" -n 200 --no-pager > "$LOG_DIR/journalctl-sway-process.log" 2>&1 || true
 collect_journalctl streamdeck-sunshine.service "$LOG_DIR/journalctl-sunshine.log" 200
 collect_journalctl streamdeck-idle-quit.service "$LOG_DIR/journalctl-idle-quit.log" 200

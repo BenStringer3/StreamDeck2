@@ -17,7 +17,7 @@ The host runs a **dedicated Xorg session** on a separate display number (default
 | Unit | `streamdeck-sway.service`: headless sway, 1280×800 output, Xwayland for games | `streamdeck-xorg.service`: dummy-driver Xorg on `STREAM_DISPLAY` + openbox |
 | Sunshine capture | `wlr`, `adapter_name` = NVIDIA render node | `x11`, `adapter_name` = PCI bus id |
 | Game frames | Stay on the GPU (Xwayland DRI3 + explicit sync) | Wine/Proton copies each frame through the CPU into the X window |
-| Moonlight input | Gamepad only (keyboard/mouse do not reach sway) | Gamepad, keyboard, mouse |
+| Moonlight input | Gamepad, keyboard, mouse (keyboard and mice on the stream seat) | Gamepad, keyboard, mouse |
 
 On `sway`, Xwayland's display number is assigned at start: sway's config grants `BUDDY_USER` access, then writes it to `/run/streamdeck-sway/display`, and every app runs through **`streamdeck-xwayland-run`**, which sets `DISPLAY` from that file.
 
@@ -29,7 +29,11 @@ Sunshine (`STREAM_USER`) cannot open the Buddy user’s Pulse/PipeWire socket un
 
 ## Input isolation
 
-Moonlight input is forwarded through **Sunshine virtual HID** devices. **`udev/85-streamdeck-sunshine-input-isolation.rules`** (rendered from the template under `install.sh`) sets **`TAG+="seat"`**, **`GROUP`/`MODE`** for **`STREAM_GROUP`**, and **`ENV{LIBINPUT_IGNORE_DEVICE}=1`** on those nodes so **desktop compositors using libinput** ignore them, while the streaming Xorg stack uses **`xf86-input-evdev`**, which opens devices by node permissions and does not consult `LIBINPUT_IGNORE_DEVICE`. The Xorg config (**`xorg/99-streamdeck.conf`**) restricts which devices the `:99` server uses. Do **not** set `ID_SEAT` on parent devices in custom rules — see [troubleshooting.md](troubleshooting.md).
+Moonlight input is forwarded through **Sunshine virtual HID** devices.
+
+**sway:** the stream sway has a logind seat of its own, **`seat-stream`**. logind makes a seat only for a graphics card, so the seat's master is **`vkms`**, the kernel's virtual KMS card, loaded at boot (`/etc/modules-load.d/streamdeck-vkms.conf`). **`udev/sway/72-streamdeck-stream-seat.rules`** puts vkms and Sunshine's keyboard and mice on that seat. `streamdeck-sway.service` opens a logind session there (`PAMName=login`, `XDG_SEAT=seat-stream`), and sway's libinput takes the devices through it, while the desktop's libinput on `seat0` never sees them. Sunshine's gamepads stay on `seat0`: games run as `BUDDY_USER` and open them directly. Because the stream user now has a session, logind treats suspend and power-off as "other users are logged in"; **`polkit/50-streamdeck-stream-session.rules`** lets `BUDDY_USER` do both without a password.
+
+**Both backends:** **`udev/85-streamdeck-sunshine-input-isolation.rules`** (rendered from the template under `install.sh`) skips devices on `seat-stream` and sets **`TAG+="seat"`**, **`GROUP`/`MODE`** for **`STREAM_GROUP`**, and **`ENV{LIBINPUT_IGNORE_DEVICE}=1`** on those nodes so **desktop compositors using libinput** ignore them, while the streaming Xorg stack uses **`xf86-input-evdev`**, which opens devices by node permissions and does not consult `LIBINPUT_IGNORE_DEVICE`. The Xorg config (**`xorg/99-streamdeck.conf`**) restricts which devices the `:99` server uses. Do **not** set `ID_SEAT` on parent devices in custom rules — see [troubleshooting.md](troubleshooting.md).
 
 ## Per-game apps (stream-scoped lifecycle)
 
@@ -181,6 +185,8 @@ sequenceDiagram
 | `sudoers.d/streamdeck-steam.template` | NOPASSWD for stream user to run Buddy-scoped launch commands |
 | `scripts/idle-quit.sh` | Installed as `/usr/local/bin/streamdeck-idle-quit` (stops per-game apps nobody streams; installed only with `games.json`) |
 | `systemd/streamdeck-idle-quit.service.template` | Runs the idle quit as `BUDDY_USER` |
+| `udev/sway/72-streamdeck-stream-seat.rules` | sway only: the `seat-stream` logind seat (vkms) with Sunshine's keyboard and mice |
+| `polkit/50-streamdeck-stream-session.rules.template` | sway only: `BUDDY_USER` may suspend, power off and reboot while the stream user's session exists |
 | `polkit/50-streamdeck-inhibit.rules.template` | Lets the stream user hold a blocking sleep inhibitor for per-game apps (installed only with `games.json`) |
 
 ## References

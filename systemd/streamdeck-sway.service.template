@@ -11,23 +11,31 @@ User=__STREAM_USER__
 Group=__STREAM_GROUP__
 WorkingDirectory=__STREAM_HOME__
 Environment=XDG_RUNTIME_DIR=/run/user/__STREAM_UID__
-# No PAMName=: a logind session for the stream user makes logind refuse the desktop user's
-# unattended suspend (polkit suspend-multiple-sessions), and dbus-run-session's daemon can
-# outlive the service in that session's scope, keeping omarchy awake.
-# Virtual 1280x800 output; no seat, VT or input devices (Sunshine's virtual pad reaches games
-# directly; keyboard/mouse from Moonlight do not reach sway).
-Environment=WLR_BACKENDS=headless
+# A logind session on seat-stream (72-streamdeck-stream-seat.rules), so sway's libinput takes
+# Sunshine's keyboard and mice through logind; the desktop on seat0 never sees them. The seat has
+# no VTs, so its newest session becomes the active one: sway's.
+# pam_systemd moves the session's processes into session-N.scope, outside this unit's cgroup: sway
+# is the main process (no dbus-run-session; pam_systemd gives it the user bus), so stopping the
+# unit stops it, and Xwayland exits with it.
+# Another user's session makes suspend and power-off need *-multiple-sessions, which
+# 50-streamdeck-stream-session.rules grants the desktop user.
+PAMName=login
+Environment=XDG_SEAT=seat-stream XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user LIBSEAT_BACKEND=logind
+# Virtual 1280x800 output, plus the stream seat's input devices (Sunshine's virtual pad reaches
+# games directly, on seat0).
+Environment=WLR_BACKENDS=headless,libinput
 Environment=WLR_HEADLESS_OUTPUTS=1
-Environment=WLR_LIBINPUT_NO_DEVICES=1
 # Render (and give Xwayland DRI3) on the NVIDIA GPU, so Wine/Proton's Vulkan present stays on the GPU.
 Environment=WLR_RENDERER=gles2
 Environment=WLR_RENDER_DRM_DEVICE=__RENDER_NODE__
 # sway's config publishes the Xwayland display here once the buddy user can use it.
 RuntimeDirectory=streamdeck-sway
 RuntimeDirectoryMode=0755
-ExecStart=/usr/bin/dbus-run-session /usr/bin/sway --unsupported-gpu
+ExecStart=/usr/bin/sway --unsupported-gpu
 # Ready (for streamdeck-sunshine's After=) once the display is published; After= alone only waits for exec.
-ExecStartPost=/usr/bin/timeout 30 /bin/sh -c 'until [ -s /run/streamdeck-sway/display ]; do sleep 0.2; done'
+# "+": PAMName= opens a session for every Exec* command, and this one's would take the seat from
+# sway's; run privileged, it opens none.
+ExecStartPost=+/usr/bin/timeout 30 /bin/sh -c 'until [ -s /run/streamdeck-sway/display ]; do sleep 0.2; done'
 Restart=on-failure
 RestartSec=5
 StandardOutput=journal
