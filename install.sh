@@ -61,6 +61,9 @@ if systemctl list-unit-files --type=service 2>/dev/null | grep -q '^sunshine.ser
     systemctl stop sunshine.service 2>/dev/null || true
 fi
 
+# systemd is required: logind (the stream seat, sleep inhibitors), system and user units.
+[[ -d /run/systemd/system ]] || log_fatal "systemd is not the init system: StreamDeck needs systemd (logind and units); see docs/installing.md"
+
 # Detect NVIDIA driver
 log_info "Detecting NVIDIA driver..."
 INSTALLED_NVIDIA_DRIVER=""
@@ -88,6 +91,7 @@ else
         for candidate in ${ID:-} ${ID_LIKE:-}; do
             case "$candidate" in
                 arch|debian|ubuntu|fedora) OS_ID="$candidate"; break ;;
+                opensuse*|suse) OS_ID=opensuse; break ;;
             esac
         done
     fi
@@ -96,7 +100,7 @@ else
         arch)
             log_info "Installing dependencies (Arch)..."
             pacman -Sy --noconfirm --needed \
-                xterm nvidia-utils wl-clipboard jq sway xorg-xwayland xorg-xhost \
+                xterm wl-clipboard jq sway xorg-xwayland xorg-xhost \
                 || log_fatal "Failed to install dependencies"
             log_info "Installing sunshine from AUR..."
             if ! pacman -Q sunshine &>/dev/null; then
@@ -116,21 +120,35 @@ else
         debian|ubuntu)
             log_info "Installing dependencies (Debian/Ubuntu)..."
             apt-get update -qq && apt-get install -y -qq \
-                xterm nvidia-utils wl-clipboard jq sway xwayland x11-xserver-utils \
+                xterm wl-clipboard jq sway xwayland x11-xserver-utils \
                 || log_fatal "Failed to install dependencies"
             command -v sunshine &>/dev/null || log_warn "Sunshine not in PATH. Install from PPA or AppImage (see docs/installing.md)"
             ;;
         fedora)
             log_info "Installing dependencies (Fedora)..."
-            dnf install -y xterm nvidia-utils wl-clipboard jq sway xorg-x11-server-Xwayland xhost \
+            dnf install -y xterm wl-clipboard jq sway xorg-x11-server-Xwayland xhost \
+                || log_fatal "Failed to install dependencies"
+            command -v sunshine &>/dev/null || log_warn "Sunshine not in PATH. Install manually (see docs/installing.md)"
+            ;;
+        opensuse)
+            log_info "Installing dependencies (openSUSE)..."
+            zypper --non-interactive install xterm wl-clipboard jq sway xwayland xhost \
                 || log_fatal "Failed to install dependencies"
             command -v sunshine &>/dev/null || log_warn "Sunshine not in PATH. Install manually (see docs/installing.md)"
             ;;
         *)
-            log_fatal "Unsupported distro (ID=${ID:-}, ID_LIKE=${ID_LIKE:-}). Install dependencies manually (see docs/installing.md) and set SKIP_DEPS=1 to run the rest of install."
+            log_fatal "Unsupported distro (ID=${ID:-}, ID_LIKE=${ID_LIKE:-}). Install these with your package manager, then re-run with SKIP_DEPS=1: sway, Xwayland, xhost, jq, xterm, Sunshine (docs/installing.md)."
             ;;
     esac
 fi
+
+# Commands the stream needs, from the packages above or installed by hand with SKIP_DEPS=1.
+# nvidia-smi comes with the NVIDIA driver's utilities, not from this list.
+MISSING_CMDS=""
+for cmd in sway Xwayland xhost jq sunshine nvidia-smi; do
+    command -v "$cmd" &>/dev/null || MISSING_CMDS+=" $cmd"
+done
+[[ -z "$MISSING_CMDS" ]] || log_fatal "Missing commands:$MISSING_CMDS. Install them (nvidia-smi: your NVIDIA driver's utilities package) and re-run (docs/installing.md)"
 
 # Install MoonDeck Buddy if not already installed (AppImage fallback on any distro)
 log_info "Installing MoonDeck Buddy..."
@@ -310,7 +328,7 @@ if grep -qx 'allowed_users=anybody' /etc/X11/Xwrapper.config 2>/dev/null \
     log_info "Removed /etc/X11/Xwrapper.config written for the old Xorg backend"
 fi
 
-# Configure sudo to allow stream user to run steam/eden/MoonDeckStream as BUDDY_USER
+# Configure sudo to allow stream user to run steam/MoonDeckStream as BUDDY_USER
 log_info "Configuring sudoers for Steam access..."
 SUDOERS_TEMPLATE="$REPO_ROOT/sudoers.d/streamdeck-steam.template"
 if [[ -f "$SUDOERS_TEMPLATE" ]]; then

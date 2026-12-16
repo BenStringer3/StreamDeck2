@@ -5,9 +5,12 @@
 - **Arch Linux** — Tested. Install uses `pacman` and optionally `yay` for AUR (Sunshine, moondeckbuddy-appimage).
 - **Debian / Ubuntu** — Dependencies installed via `apt`; Sunshine and MoonDeck Buddy must be installed separately (PPA, AppImage, or manual). See [Sunshine docs](https://docs.lizardbyte.dev/projects/sunshine/) and [MoonDeck Buddy](https://github.com/FrogTheFrog/moondeck-buddy).
 - **Fedora** — Dependencies via `dnf`; Sunshine/Buddy as on Debian (manual or AppImage).
-- **Other** — Set `SKIP_DEPS=1` and install all dependencies manually, then run `sudo ./install.sh`.
+- **openSUSE** — Dependencies via `zypper` (package names checked on Tumbleweed); Sunshine/Buddy as on Debian.
+- **Other** — Derivatives are recognised through `ID_LIKE` in `/etc/os-release` (e.g. Omarchy as Arch). For any other distribution, install `sway`, Xwayland, `xhost`, `jq`, `xterm` and Sunshine yourself, then run `sudo SKIP_DEPS=1 ./install.sh`.
 
-All need **systemd** (logind, user units) and the kernel's **`vkms`** module (`CONFIG_DRM_VKMS`; `install.sh` stops with an error if it cannot load it): it gives the stream its own logind seat, so Moonlight's keyboard and mouse reach the stream and not your desktop.
+`install.sh` checks that `sway`, `Xwayland`, `xhost`, `jq`, `sunshine` and `nvidia-smi` are on `PATH` before going on. `nvidia-smi` comes with your NVIDIA driver's utilities (Arch `nvidia-utils`, Debian `nvidia-smi`, Ubuntu `nvidia-utils-<driver version>`, Fedora RPM Fusion `xorg-x11-drv-nvidia-cuda`, openSUSE NVIDIA's repository); `install.sh` does not install it, because it must match the driver.
+
+All need **systemd** as init (`install.sh` stops otherwise), with logind and user units, and the kernel's **`vkms`** module (`CONFIG_DRM_VKMS`; `install.sh` stops with an error if it cannot load it): it gives the stream its own logind seat, so Moonlight's keyboard and mouse reach the stream and not your desktop.
 
 ## Install entry point
 
@@ -74,20 +77,25 @@ Without the file, the sudoers and polkit rules and the idle-quit service are rem
 
 ### Arch Linux
 
-- **Packages:** `sway`, `xorg-xwayland`, `xorg-xhost`, `xterm`, `nvidia-utils`, `wl-clipboard`, `jq`.
+- **Packages:** `sway`, `xorg-xwayland`, `xorg-xhost`, `xterm`, `wl-clipboard`, `jq`.
 - **Sunshine:** AUR package `sunshine` (requires [yay](https://github.com/Jguer/yay) or another AUR helper).
 - **MoonDeck Buddy:** AUR `moondeckbuddy-appimage` or AppImage fallback (install script downloads to `/opt/moondeckbuddy/` if needed).
 
 ### Debian / Ubuntu
 
-- **Packages:** `sway`, `xwayland`, `x11-xserver-utils`, `xterm`, `nvidia-utils`, `wl-clipboard`, `jq`. Install with `apt-get install -y ...`.
+- **Packages:** `sway`, `xwayland`, `x11-xserver-utils`, `xterm`, `wl-clipboard`, `jq`. Install with `apt-get install -y ...`.
 - **Sunshine:** Not in default repos. Use [LizardByte instructions](https://docs.lizardbyte.dev/projects/sunshine/) (e.g. PPA or AppImage). Ensure `sunshine` is on PATH before or after install.
 - **MoonDeck Buddy:** AppImage from [releases](https://github.com/FrogTheFrog/moondeck-buddy/releases); place in `/opt/moondeckbuddy/MoonDeckBuddy.AppImage` or let the install script download it (when `curl` is available).
 
 ### Fedora
 
-- **Packages:** `sway`, `xorg-x11-server-Xwayland`, `xhost`, `xterm`, `nvidia-utils`, `wl-clipboard`, `jq`. See `dnf search` if install fails.
+- **Packages:** `sway`, `xorg-x11-server-Xwayland`, `xhost`, `xterm`, `wl-clipboard`, `jq`. See `dnf search` if install fails.
 - **Sunshine / MoonDeck Buddy:** Install manually or via AppImage as on Debian.
+
+### openSUSE
+
+- **Packages:** `sway`, `xwayland`, `xhost`, `xterm`, `wl-clipboard`, `jq` (checked on Tumbleweed).
+- **Sunshine / MoonDeck Buddy:** Not in the default repositories; install manually or via AppImage as on Debian.
 
 ## GPU (optional)
 
