@@ -4,22 +4,15 @@ Technical reference for how this repository wires **Sunshine**, **Moonlight**, *
 
 ## Overview
 
-The host runs a **dedicated Xorg session** on a separate display number (default **`STREAM_DISPLAY=:99`**, configurable via `install.sh`). That session uses a **dummy video driver** and a fixed **1280×800** mode (Steam Deck native) so capture works **headless** and **without conflicting with your normal desktop** (no DRM master fight with the compositor’s GPU session).
+The host runs a **headless sway** as **`STREAM_USER`** (`streamdeck-sway.service`): one virtual **1280×800** output (Steam Deck native), rendered on the NVIDIA GPU, with **Xwayland** for games. It needs no monitor and never takes the GPU's display from your desktop. Game frames stay on the GPU (Xwayland DRI3 + explicit sync), and Sunshine captures the output through wlroots screencopy. sway has a **logind seat of its own** for Moonlight's keyboard and mouse (see [Input isolation](#input-isolation)).
 
-- **Sunshine** runs as **`STREAM_USER`** (default `streamdeck`) under `streamdeck-sunshine.service`, captures video from that X session, and encodes with **NVENC** (NVIDIA GPU required today — see `install.sh` NVIDIA detection).
+- **Sunshine** runs as **`STREAM_USER`** (default `streamdeck`) under `streamdeck-sunshine.service`, captures the sway output (`capture = wlr`), and encodes with **NVENC** (NVIDIA GPU required today — see `install.sh` NVIDIA detection).
 - **MoonDeck Buddy** and **Steam** run as **`BUDDY_USER`** (default: the user who ran `sudo ./install.sh`, overridable with `BUDDY_USER=…`). Buddy is started via **systemd user** units: `install.sh` writes a **`moondeckbuddy.service.d` override** with **`NO_GUI=1`** and **`TMPDIR=/tmp`** (Buddy must not depend on the desktop compositor for the headless stream path; `TMPDIR` aligns shared-memory IPC with MoonDeckStream). It also runs **`systemctl --user enable --now moondeckbuddy-gui-session.service`** when configuring Buddy (upstream unit shipped with Buddy; harmless if missing).
 - **MoonDeckStream** is the Sunshine “app” you connect to from Moonlight. Sunshine still reads application definitions from **`apps.json`** under the stream user’s config dir (see `SUNSHINE_CONFIG_DIR` in `streamdeck-sunshine.service`). `install.sh` renders **`sunshine/apps.json.template`** → **`~STREAM_USER/.config/sunshine/apps.json`** so Sunshine starts MoonDeckStream with `sudo -u BUDDY_USER` and the correct `DISPLAY`, `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, and `TMPDIR=/tmp` (Buddy ↔ MoonDeckStream shared-memory key path). **`/etc/sudoers.d/streamdeck-steam`** grants narrowly scoped `NOPASSWD` for that pattern.
 
-### Display backend (`STREAM_BACKEND`)
+### Stream display
 
-| | `sway` (default) | `xorg` |
-|---|---|---|
-| Unit | `streamdeck-sway.service`: headless sway, 1280×800 output, Xwayland for games | `streamdeck-xorg.service`: dummy-driver Xorg on `STREAM_DISPLAY` + openbox |
-| Sunshine capture | `wlr`, `adapter_name` = NVIDIA render node | `x11`, `adapter_name` = PCI bus id |
-| Game frames | Stay on the GPU (Xwayland DRI3 + explicit sync) | Wine/Proton copies each frame through the CPU into the X window |
-| Moonlight input | Gamepad, keyboard, mouse (keyboard and mice on the stream seat) | Gamepad, keyboard, mouse |
-
-On `sway`, Xwayland's display number is assigned at start: sway's config grants `BUDDY_USER` access, then writes it to `/run/streamdeck-sway/display`, and every app runs through **`streamdeck-xwayland-run`**, which sets `DISPLAY` from that file.
+Xwayland's display number is assigned at start: sway's config grants `BUDDY_USER` access, then writes it to `/run/streamdeck-sway/display`, and every app runs through **`streamdeck-xwayland-run`**, which sets `DISPLAY` from that file.
 
 If the distribution ships a system **`sunshine.service`**, **`install.sh` stops and disables it** so only **`streamdeck-sunshine.service`** owns the streaming ports.
 
@@ -31,9 +24,9 @@ Sunshine (`STREAM_USER`) cannot open the Buddy user’s Pulse/PipeWire socket un
 
 Moonlight input is forwarded through **Sunshine virtual HID** devices.
 
-**sway:** the stream sway has a logind seat of its own, **`seat-stream`**. logind makes a seat only for a graphics card, so the seat's master is **`vkms`**, the kernel's virtual KMS card, loaded at boot (`/etc/modules-load.d/streamdeck-vkms.conf`). **`udev/sway/72-streamdeck-stream-seat.rules`** puts vkms and Sunshine's keyboard and mice on that seat. `streamdeck-sway.service` opens a logind session there (`PAMName=login`, `XDG_SEAT=seat-stream`), and sway's libinput takes the devices through it, while the desktop's libinput on `seat0` never sees them. Sunshine's gamepads stay on `seat0`: games run as `BUDDY_USER` and open them directly. Because the stream user now has a session, logind treats suspend and power-off as "other users are logged in"; **`polkit/50-streamdeck-stream-session.rules`** lets `BUDDY_USER` do both without a password.
+The stream sway has a logind seat of its own, **`seat-stream`**. logind makes a seat only for a graphics card, so the seat's master is **`vkms`**, the kernel's virtual KMS card, loaded at boot (`/etc/modules-load.d/streamdeck-vkms.conf`). **`udev/sway/72-streamdeck-stream-seat.rules`** puts vkms and Sunshine's keyboard and mice on that seat. `streamdeck-sway.service` opens a logind session there (`PAMName=login`, `XDG_SEAT=seat-stream`), and sway's libinput takes the devices through it, while the desktop's libinput on `seat0` never sees them. Sunshine's gamepads stay on `seat0`: games run as `BUDDY_USER` and open them directly. Because the stream user now has a session, logind treats suspend and power-off as "other users are logged in"; **`polkit/50-streamdeck-stream-session.rules`** lets `BUDDY_USER` do both without a password.
 
-**Both backends:** **`udev/85-streamdeck-sunshine-input-isolation.rules`** (rendered from the template under `install.sh`) skips devices on `seat-stream` and sets **`TAG+="seat"`**, **`GROUP`/`MODE`** for **`STREAM_GROUP`**, and **`ENV{LIBINPUT_IGNORE_DEVICE}=1`** on those nodes so **desktop compositors using libinput** ignore them, while the streaming Xorg stack uses **`xf86-input-evdev`**, which opens devices by node permissions and does not consult `LIBINPUT_IGNORE_DEVICE`. The Xorg config (**`xorg/99-streamdeck.conf`**) restricts which devices the `:99` server uses. Do **not** set `ID_SEAT` on parent devices in custom rules — see [troubleshooting.md](troubleshooting.md).
+**`udev/85-streamdeck-sunshine-input-isolation.rules`** sets **`LIBINPUT_IGNORE_DEVICE=1`** on Sunshine's devices that are not on `seat-stream` (its gamepads), so the desktop compositor's libinput leaves them alone; games open them through `seat0`'s uaccess ACL. See [troubleshooting.md](troubleshooting.md#steam-deck-trackpadmouse-moves-the-pc-desktop-cursor).
 
 ## Per-game apps (stream-scoped lifecycle)
 
@@ -75,7 +68,7 @@ flowchart TB
             direction LR
             subgraph systemd_system["systemd (system)"]
                 direction LR
-                xorg_svc["streamdeck-xorg.service"]
+                sway_svc["streamdeck-sway.service<br>(logind session on seat-stream)"]
                 sunshine_svc["streamdeck-sunshine.service"]
             end
             subgraph systemd_user["systemd user · BUDDY_USER"]
@@ -90,16 +83,15 @@ flowchart TB
             subgraph config["Config · permissions"]
                 direction TB
                 apps["apps.json<br>(Desktop, Steam BP, MoonDeckStream)"]
-                xorg_conf["/etc/X11/xorg.conf.d/99-streamdeck.conf"]
-                udev_rules["udev rules<br>(input isolation + seat tag)"]
+                udev_rules["udev rules<br>(seat-stream + input isolation)"]
                 sudoers["/etc/sudoers.d/streamdeck-steam"]
             end
             Moonlight["Moonlight<br>(Steam Deck)"]
             subgraph streamdeck["User STREAM_USER · display"]
                 direction TB
-                Sunshine["Sunshine<br>(X11 capture, NVENC)"]
-                Xorg["Xorg STREAM_DISPLAY<br>(dummy 1280×800)"]
-                Openbox["Openbox"]
+                Sunshine["Sunshine<br>(wlr capture, NVENC)"]
+                Sway["headless sway<br>(1280×800 output)"]
+                Xwayland["Xwayland<br>(games)"]
             end
             subgraph buddy_user["User BUDDY_USER"]
                 direction TB
@@ -110,21 +102,19 @@ flowchart TB
         end
     end
 
-    sunshine_svc -.->|"After=, Requires="| xorg_svc
-    xorg_svc --> Xorg
-    xorg_svc --> Openbox
+    sunshine_svc -.->|"After=, Requires="| sway_svc
+    sway_svc --> Sway
+    Sway --> Xwayland
     sunshine_svc --> Sunshine
     buddy_svc --> Buddy
     buddy_gui_svc --> Buddy
 
     apps -.-> Sunshine
-    xorg_conf -.-> Xorg
-    udev_rules -.-> Xorg
+    udev_rules -.-> Sway
     sudoers -.->|"NOPASSWD"| MDS
 
     Moonlight <-->|"UDP/TCP"| Sunshine
-    Sunshine -->|"X11 video"| Xorg
-    Xorg --> Openbox
+    Sunshine -->|"screencopy"| Sway
     Sunshine -->|"PULSE_SERVER"| PipeWire
     Sunshine -->|"sudo … MoonDeckStream"| MDS
     MDS -->|"HTTP / Qt shm"| Buddy
@@ -141,25 +131,25 @@ sequenceDiagram
     participant MDS as MoonDeckStream
     participant Buddy as MoonDeck Buddy
     participant Steam as Steam
-    participant Xorg as Xorg streaming display
+    participant Sway as Stream sway
 
-    Note over User,Xorg: Start stream
+    Note over User,Sway: Start stream
     User->>Moonlight: Select host, launch MoonDeckStream
     Moonlight->>Sunshine: Request stream (launch app)
     Sunshine->>Sunshine: apps.json: sudo -u BUDDY_USER … MoonDeckStream
     Sunshine->>MDS: exec as BUDDY_USER (DISPLAY, TMPDIR, dbus, …)
     MDS->>Buddy: Connect (HTTP :59999 / shared-memory IPC)
     Buddy-->>MDS: Ready
-    Sunshine->>Xorg: X11 capture
+    Sunshine->>Sway: wlr capture
     Sunshine->>Moonlight: Video/audio (NVENC)
     Moonlight->>User: Display stream
 
-    Note over User,Xorg: User picks game in MoonDeck
+    Note over User,Sway: User picks game in MoonDeck
     User->>MoonDeck: Select game (Steam library)
     MoonDeck->>Buddy: Launch game (HTTP host:59999)
     Buddy->>Steam: steam-headless steam://rungameid/… (on streaming DISPLAY)
-    Steam->>Xorg: Game renders on streaming display
-    Sunshine->>Xorg: Capture
+    Steam->>Sway: Game renders on the stream Xwayland
+    Sunshine->>Sway: Capture
     Sunshine->>Moonlight: Stream
     Moonlight->>User: Display game
 ```
@@ -168,8 +158,8 @@ sequenceDiagram
 
 | Path | Role |
 |------|------|
-| `install.sh` | Idempotent setup: deps, Buddy, Xorg/Sunshine units, udev, `sunshine.conf`, `apps.json`, sudoers, per-game apps (`games.json`); health checks; runs `collect-logs.sh` on success and failure |
-| `collect-logs.sh` | Diagnostics: journald, Sunshine/Xorg logs, GPU, udev, `apps.json`, Buddy journal, Steam client logs, input-device udev tags |
+| `install.sh` | Idempotent setup: deps, Buddy, sway/Sunshine units, stream seat, udev, `sunshine.conf`, `apps.json`, sudoers, per-game apps (`games.json`); health checks; runs `collect-logs.sh` on success and failure |
+| `collect-logs.sh` | Diagnostics: journald, Sunshine/sway logs, sway outputs and inputs, stream seat, GPU, udev, `apps.json`, Buddy journal, Steam client logs, input-device udev tags |
 | `test-full-cycle.sh` | Runs `install.sh`, health gates, manual Moonlight step, `collect-logs.sh`, `scripts/check-input-pipeline.sh`; Ctrl+C collects logs |
 | `scripts/lib.sh` | Shared logging, health checks (`check_*`), helpers |
 | `scripts/load-install-config.sh` | Loads `/etc/streamdeck/install.conf`; used by collect-logs, test cycle, check-input-pipeline |
@@ -177,16 +167,17 @@ sequenceDiagram
 | `scripts/moondeckstream-wrapper.sh` | Installed as `/usr/local/bin/MoonDeckStream` (real binary + singleton / lifecycle) |
 | `scripts/check-input-pipeline.sh` | Strict PASS/FAIL checks on Sunshine virtual input and udev tags |
 | `scripts/experiment-*.sh` | Optional one-off experiments; not required for install |
-| `systemd/*.template` | Rendered to `/etc/systemd/system/streamdeck-{xorg,sunshine}.service` |
+| `systemd/*.template` | Rendered to `/etc/systemd/system/streamdeck-{sway,sunshine,idle-quit}.service` |
+| `sway/config.template` | The stream sway's config: 1280×800 headless output, publishes the Xwayland display |
+| `scripts/streamdeck-xwayland-run.sh` | Installed as `/usr/local/bin/streamdeck-xwayland-run`: runs an app with `DISPLAY` set to the stream's Xwayland |
 | `sunshine/*.template` | `sunshine.conf` and `apps.json` for `STREAM_USER` |
-| `xorg/99-streamdeck.conf.template` | Dummy driver + 1280×800 modeline + evdev input class |
 | `pipewire/10-tcp-localhost.conf` | Copied into Buddy user’s `pipewire-pulse.conf.d` for the audio TCP bridge |
-| `udev/*.rules.template`, `udev/*.rules` | Input isolation for Sunshine passthrough; static rules (e.g. TTY) for headless Xorg |
+| `udev/72-streamdeck-stream-seat.rules` | The `seat-stream` logind seat (vkms) with Sunshine's keyboard and mice |
+| `udev/85-streamdeck-sunshine-input-isolation.rules` | Keeps Sunshine's gamepads away from the desktop's libinput |
 | `sudoers.d/streamdeck-steam.template` | NOPASSWD for stream user to run Buddy-scoped launch commands |
 | `scripts/idle-quit.sh` | Installed as `/usr/local/bin/streamdeck-idle-quit` (stops per-game apps nobody streams; installed only with `games.json`) |
 | `systemd/streamdeck-idle-quit.service.template` | Runs the idle quit as `BUDDY_USER` |
-| `udev/sway/72-streamdeck-stream-seat.rules` | sway only: the `seat-stream` logind seat (vkms) with Sunshine's keyboard and mice |
-| `polkit/50-streamdeck-stream-session.rules.template` | sway only: `BUDDY_USER` may suspend, power off and reboot while the stream user's session exists |
+| `polkit/50-streamdeck-stream-session.rules.template` | `BUDDY_USER` may suspend, power off and reboot while the stream user's session exists |
 | `polkit/50-streamdeck-inhibit.rules.template` | Lets the stream user hold a blocking sleep inhibitor for per-game apps (installed only with `games.json`) |
 
 ## References

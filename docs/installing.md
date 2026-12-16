@@ -7,7 +7,7 @@
 - **Fedora** — Dependencies via `dnf`; Sunshine/Buddy as on Debian (manual or AppImage).
 - **Other** — Set `SKIP_DEPS=1` and install all dependencies manually, then run `sudo ./install.sh`.
 
-All need **systemd** (logind, user units) and, for the default sway backend, the kernel's **`vkms`** module (`CONFIG_DRM_VKMS`; `install.sh` stops with an error if it cannot load it): it gives the stream its own logind seat, so Moonlight's keyboard and mouse reach the stream and not your desktop.
+All need **systemd** (logind, user units) and the kernel's **`vkms`** module (`CONFIG_DRM_VKMS`; `install.sh` stops with an error if it cannot load it): it gives the stream its own logind seat, so Moonlight's keyboard and mouse reach the stream and not your desktop.
 
 ## Install entry point
 
@@ -26,11 +26,9 @@ BUDDY_USER=myuser sudo ./install.sh
 | Variable      | Default              | Description |
 |---------------|----------------------|-------------|
 | `BUDDY_USER`  | `$SUDO_USER` | Desktop user for MoonDeck Buddy and Steam. Defaults to the user who ran `sudo ./install.sh` (`$SUDO_USER` set by sudo). If you run the installer as root without `sudo` (e.g. `su -`), set `BUDDY_USER` explicitly — it is not guessed. |
-| `STREAM_USER` | `streamdeck`         | System user that runs Sunshine and the isolated Xorg display. |
-| `STREAM_BACKEND` | `sway`           | `sway` or `xorg` display for the stream (trade-offs in [architecture.md](architecture.md#display-backend-stream_backend)). |
-| `STREAM_DISPLAY` | `:99`             | X11 display number for the streaming session (`xorg` backend). |
+| `STREAM_USER` | `streamdeck`         | System user that runs Sunshine and the stream's headless sway. |
 | `SKIP_DEPS`   | (unset)              | Set to `1` to skip package and AUR installation (use when deps are installed manually). |
-| `ADAPTER_NAME`| (see below)          | GPU PCI id for Sunshine NVENC (optional; see **GPU / adapter_name**). |
+| `ADAPTER_NAME`| (see below)          | GPU for Sunshine NVENC (optional; see **GPU / adapter_name**). |
 
 ## Install config file
 
@@ -38,7 +36,6 @@ After a successful install, `/etc/streamdeck/install.conf` is created (mode 644)
 
 - `STREAM_USER`
 - `BUDDY_USER`
-- `STREAM_DISPLAY`
 - `STREAM_GROUP`
 
 Other scripts (`collect-logs.sh`, `check-input-pipeline.sh`, `test-full-cycle.sh`) read this file so they use the same users and paths. You can override by setting the same variables in the environment.
@@ -77,33 +74,25 @@ Without the file, the sudoers and polkit rules and the idle-quit service are rem
 
 ### Arch Linux
 
-- **Packages:** `xorg-server`, `xorg-xrandr`, `xf86-video-dummy`, `openbox`, `xterm`, `nvidia-utils`, `wl-clipboard`, `jq`.
+- **Packages:** `sway`, `xorg-xwayland`, `xorg-xhost`, `xterm`, `nvidia-utils`, `wl-clipboard`, `jq`.
 - **Sunshine:** AUR package `sunshine` (requires [yay](https://github.com/Jguer/yay) or another AUR helper).
 - **MoonDeck Buddy:** AUR `moondeckbuddy-appimage` or AppImage fallback (install script downloads to `/opt/moondeckbuddy/` if needed).
 
 ### Debian / Ubuntu
 
-- **Packages:** `xserver-xorg`, `xserver-xorg-video-dummy`, `openbox`, `xterm`, `nvidia-utils`, `wl-clipboard`, `jq`. Install with `apt-get install -y ...`.
+- **Packages:** `sway`, `xwayland`, `x11-xserver-utils`, `xterm`, `nvidia-utils`, `wl-clipboard`, `jq`. Install with `apt-get install -y ...`.
 - **Sunshine:** Not in default repos. Use [LizardByte instructions](https://docs.lizardbyte.dev/projects/sunshine/) (e.g. PPA or AppImage). Ensure `sunshine` is on PATH before or after install.
 - **MoonDeck Buddy:** AppImage from [releases](https://github.com/FrogTheFrog/moondeck-buddy/releases); place in `/opt/moondeckbuddy/MoonDeckBuddy.AppImage` or let the install script download it (when `curl` is available).
 
 ### Fedora
 
-- **Packages:** Xorg, dummy driver, openbox, xterm, nvidia-utils, wl-clipboard, jq. Package names may differ (e.g. `xorg-x11-server-Xorg`, `xorg-x11-server-Xorg-xorg-dummy`). See `dnf search` if install fails.
+- **Packages:** `sway`, `xorg-x11-server-Xwayland`, `xhost`, `xterm`, `nvidia-utils`, `wl-clipboard`, `jq`. See `dnf search` if install fails.
 - **Sunshine / MoonDeck Buddy:** Install manually or via AppImage as on Debian.
 
 ## GPU (optional)
 
 ### adapter_name (Sunshine)
 
-Sunshine’s config uses `adapter_name` to select the GPU for NVENC. The template ships with an example PCI id (e.g. `00000000:01:00.0`). To find your GPU:
+Sunshine’s config uses `adapter_name` to select the GPU for NVENC: the GPU's DRM render node, the same one sway renders on. `install.sh` finds the NVIDIA render node (e.g. `/dev/dri/renderD128`) and substitutes it into `sunshine/sunshine.conf.template`; set `ADAPTER_NAME` to another render node to choose a different GPU. To change after install, edit `/home/<STREAM_USER>/.config/sunshine/sunshine.conf` or re-run install with `ADAPTER_NAME=…`.
 
-```bash
-nvidia-smi -q | grep "Bus Id"
-# or
-lspci | grep -i nvidia
-```
-
-Format is `BBBB:DD:F` (Bus:Device.Function in hex). `install.sh` substitutes `ADAPTER_NAME` into `sunshine/sunshine.conf.template` (default `00000000:01:00.0` if unset; with `STREAM_BACKEND=sway` it defaults to the NVIDIA render node, e.g. `/dev/dri/renderD128`). To change after install, edit `/home/<STREAM_USER>/.config/sunshine/sunshine.conf` or re-run install with `ADAPTER_NAME=…`.
-
-Headless video uses the dummy Xorg driver with an explicit 1280×800 modeline (`xorg/99-streamdeck.conf.template`); no physical monitor is required.
+Headless video is sway's virtual 1280×800 output (`sway/config.template`); no physical monitor is required.

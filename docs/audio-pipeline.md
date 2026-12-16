@@ -10,10 +10,10 @@ Official Sunshine reference: [configuration -- audio](https://docs.lizardbyte.de
 
 | Component | Typical user | Why it matters for audio |
 |-----------|--------------|---------------------------|
-| **Sunshine** | `STREAM_USER` (default `streamdeck`) | Sunshine is the process that **captures** audio and muxes it into the stream. It runs under `streamdeck-sunshine.service` with `DISPLAY=:99`. The unit sets `PULSE_SERVER=tcp:127.0.0.1:4713` to reach Buddy's PipeWire. |
+| **Sunshine** | `STREAM_USER` (default `streamdeck`) | Sunshine is the process that **captures** audio and muxes it into the stream. It runs under `streamdeck-sunshine.service` and captures the stream sway's output. The unit sets `PULSE_SERVER=tcp:127.0.0.1:4713` to reach Buddy's PipeWire. |
 | **Games / Steam / MoonDeckStream** | `BUDDY_USER` (desktop user) | Apps are launched with `sudo -u BUDDY_USER` and **`XDG_RUNTIME_DIR=/run/user/<buddy_uid>`** so they attach to **that user's** PipeWire/Pulse session. |
 
-So: **video capture** is scoped to the isolated Xorg display (`:99`), but **application audio** flows through **the Buddy user's** sound server and is bridged to Sunshine via TCP localhost (see below).
+So: **video capture** is scoped to the stream's headless sway, but **application audio** flows through **the Buddy user's** sound server and is bridged to Sunshine via TCP localhost (see below).
 
 ---
 
@@ -97,8 +97,8 @@ flowchart LR
 
 The install template sets `PULSE_SINK=StreamDeck-Bridge` only for the **"Steam Big Picture"** Sunshine app:
 
-```17:17:sunshine/apps.json.template
-      "cmd": "sudo -u __BUDDY_USER__ HOME=/home/__BUDDY_USER__ USER=__BUDDY_USER__ XDG_RUNTIME_DIR=/run/user/__BUDDY_UID__ DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/__BUDDY_UID__/bus PULSE_SINK=StreamDeck-Bridge DISPLAY=:99 steam -gamepadui --disable-gpu --disable-software-rasterizer",
+```16:16:sunshine/apps.json.template
+      "cmd": "/usr/local/bin/streamdeck-xwayland-run sudo -u __BUDDY_USER__ HOME=/home/__BUDDY_USER__ USER=__BUDDY_USER__ XDG_RUNTIME_DIR=/run/user/__BUDDY_UID__ DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/__BUDDY_UID__/bus PULSE_SINK=StreamDeck-Bridge steam -gamepadui --disable-gpu --disable-software-rasterizer",
 ```
 
 **Sudoers** allows `PULSE_SINK` to survive `sudo` for the stream user -> Buddy user transition:
@@ -114,7 +114,8 @@ Defaults:__STREAM_USER__ env_keep += "HOME USER XDG_CONFIG_HOME XDG_RUNTIME_DIR 
 The **MoonDeckStream** app command does **not** set `PULSE_SINK`:
 
 ```21:22:sunshine/apps.json.template
-      "cmd": "sudo -u __BUDDY_USER__ HOME=/home/__BUDDY_USER__ USER=__BUDDY_USER__ XDG_RUNTIME_DIR=/run/user/__BUDDY_UID__ DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/__BUDDY_UID__/bus TMPDIR=/tmp DISPLAY=:99 SUNSHINE_LAUNCHED=1 __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only /usr/local/bin/MoonDeckStream",
+      "cmd": "/usr/local/bin/streamdeck-xwayland-run sudo -u __BUDDY_USER__ HOME=/home/__BUDDY_USER__ USER=__BUDDY_USER__ XDG_RUNTIME_DIR=/run/user/__BUDDY_UID__ DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/__BUDDY_UID__/bus TMPDIR=/tmp SUNSHINE_LAUNCHED=1 __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only /usr/local/bin/MoonDeckStream",
+      "output": "moondeckstream.log",
 ```
 
 So for the primary MoonDeck workflow, games launched by Buddy (via `steam-headless`) use the **default** sink. If Sunshine's `audio_sink` points at a different node than where game audio actually plays, the stream can be **silent** while the host still has sound (or vice versa).
@@ -215,7 +216,7 @@ Use a **binary split** on the graph:
 
 **Minimal reproducible comparison:**
 
-1. Sunshine app **Desktop** + `speaker-test` or `aplay` in `xterm` on `:99` -- tests **capture + encode + client** without Steam.
+1. Sunshine app **Desktop** + `speaker-test` or `aplay` in `xterm` on the stream display -- tests **capture + encode + client** without Steam.
 2. **Steam Big Picture** app -- tests **`PULSE_SINK=StreamDeck-Bridge`** specifically.
 3. **MoonDeckStream** -- tests **Buddy + wrapper + default sink**; add `PULSE_SINK` only after (1-2) pass.
 

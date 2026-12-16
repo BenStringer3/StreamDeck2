@@ -10,8 +10,8 @@ Identify these three timestamps so you only analyze the current run:
 
 | Marker | How to identify |
 |--------|------------------|
-| **Test start** | Beginning of `test-full-cycle.sh`. **Infer** from the **first** streamdeck-related restart in this run: in `journalctl-sunshine.log` and `journalctl-xorg.log`, look for the earliest `Starting streamdeck-sunshine.service` / `Starting streamdeck-xorg.service` (or equivalent "Started" lines) that correspond to Step 1 (install.sh). If the log bundle was created after a health-check failure or interrupt, use the first such restart before that. All lines **before** this timestamp are from prior runs — **disregard them**. |
-| **Services up, awaiting input** | After Step 2 (health checks) and Step 3 prompt; script is at "Press Enter after you've completed the above steps...". Not explicitly logged. **Infer** as the time of the **last** "system ready" event before collection: e.g. last Sunshine "Listening" or service "active (running)" in `journalctl-sunshine.log` or `sunshine-logs/sunshine.log`, or last Xorg ready line in `journalctl-xorg.log`, before the collection timestamp. Events between this time and "Enter pressed" are from the manual test phase. |
+| **Test start** | Beginning of `test-full-cycle.sh`. **Infer** from the **first** streamdeck-related restart in this run: in `journalctl-sunshine.log` and `journalctl-sway.log`, look for the earliest `Starting streamdeck-sunshine.service` / `Starting streamdeck-sway.service` (or equivalent "Started" lines) that correspond to Step 1 (install.sh). If the log bundle was created after a health-check failure or interrupt, use the first such restart before that. All lines **before** this timestamp are from prior runs — **disregard them**. |
+| **Services up, awaiting input** | After Step 2 (health checks) and Step 3 prompt; script is at "Press Enter after you've completed the above steps...". Not explicitly logged. **Infer** as the time of the **last** "system ready" event before collection: e.g. last Sunshine "Listening" or service "active (running)" in `journalctl-sunshine.log` or `sunshine-logs/sunshine.log`, or last sway ready line in `journalctl-sway.log`, before the collection timestamp. Events between this time and "Enter pressed" are from the manual test phase. |
 | **Enter pressed** | When the user continued past the prompt; log collection started immediately after. **Use**: (1) the log directory name `logs/streamdeck-YYYYMMDD-HHMMSS` (e.g. `streamdeck-20260215-143803` → 2026-02-15 14:38:03), and (2) the line in `summary.txt`: `Generated: <date>`. Collected logs reflect system state at or just before this time. |
 
 When building the timeline (section 4), **only include lines with timestamps in [test start, Enter pressed]**; treat "services up, awaiting input" as the start of the manual-test window.
@@ -45,7 +45,7 @@ When building the timeline (section 4), **only include lines with timestamps in 
   - **Summary / errors:** `summary.txt`
   - **Sunshine:** `sunshine-logs/sunshine.log`, `sunshine-logs/moondeckstream.log` (app stdout/stderr when launched by Sunshine), `sunshine-diagnostics.txt`
   - **MoonDeckStream / Buddy:** `moondeckstream-stderr.log`, `moondeckstream.log`, `moondeckbuddy.log`, `moondeck-diagnostics.txt`, `journalctl-moondeckbuddy.log`
-  - **System:** `systemctl-*.status`, `journalctl-xorg.log`, `Xorg.99.log`, `versions.txt`
+  - **System:** `systemctl-*.status`, `journalctl-sway.log`, `journalctl-sway-process.log`, `sway-outputs.txt`, `sway-inputs.txt`, `loginctl-seat-stream.txt`, `versions.txt`
 - For each bad behavior, cite **specific files and line ranges** (or short quotes) that support or contradict candidate causes.
 
 ## 6. Brainstorm root causes

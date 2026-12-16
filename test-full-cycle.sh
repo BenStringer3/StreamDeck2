@@ -42,10 +42,7 @@ fi
 if ! check_nvenc; then
     HEALTH_FAILED=1
 fi
-if ! check_xorg_display "$STREAM_DISPLAY"; then
-    HEALTH_FAILED=1
-fi
-if ! check_xorg_mode "$STREAM_DISPLAY" "1280x800"; then
+if ! check_stream_display; then
     HEALTH_FAILED=1
 fi
 if ! check_sunshine_service; then
@@ -143,16 +140,10 @@ SUMMARY_FILE="$LOG_DIR/summary.txt"
         echo "✗ NVENC encoder: FAIL"
     fi
     
-    if check_xorg_display "$STREAM_DISPLAY"; then
-        echo "✓ Xorg display $STREAM_DISPLAY: PASS"
+    if check_stream_display; then
+        echo "✓ Stream display (sway Xwayland $(cat /run/streamdeck-sway/display)): PASS"
     else
-        echo "✗ Xorg display $STREAM_DISPLAY: FAIL"
-    fi
-    
-    if check_xorg_mode "$STREAM_DISPLAY" "1280x800"; then
-        echo "✓ Mode 1280x800: PASS"
-    else
-        echo "✗ Mode 1280x800: FAIL"
+        echo "✗ Stream display (sway): FAIL"
     fi
     
     if check_sunshine_service; then
@@ -169,13 +160,13 @@ SUMMARY_FILE="$LOG_DIR/summary.txt"
     
     echo ""
     echo "=== Service Status ==="
-    systemctl status streamdeck-xorg.service --no-pager -l | head -n 10 || echo "Xorg service status unavailable"
+    systemctl status streamdeck-sway.service --no-pager -l | head -n 10 || echo "sway service status unavailable"
     echo ""
     systemctl status streamdeck-sunshine.service --no-pager -l | head -n 10 || echo "Sunshine service status unavailable"
     
     echo ""
     echo "=== Recent Errors (if any) ==="
-    journalctl -u streamdeck-xorg.service -n 20 --no-pager | grep -i error || echo "No recent Xorg errors"
+    journalctl _COMM=sway _UID="$(id -u "$STREAM_USER")" -n 50 --no-pager | grep -i error | grep -v swaybg || echo "No recent sway errors"
     echo ""
     SUNSHINE_ERR=$(journalctl -u streamdeck-sunshine.service -n 30 --no-pager | grep -i error || true)
     if [[ -n "$SUNSHINE_ERR" ]]; then
@@ -202,12 +193,8 @@ SUMMARY_FILE="$LOG_DIR/summary.txt"
     echo "Kernel: $(uname -r)"
     
     echo ""
-    echo "=== Xorg Display Info ==="
-    if check_xorg_display "$STREAM_DISPLAY"; then
-        DISPLAY="$STREAM_DISPLAY" xrandr --query 2>&1 | head -n 20 || echo "xrandr query failed"
-    else
-        echo "Display $STREAM_DISPLAY not accessible"
-    fi
+    echo "=== Stream seat ==="
+    loginctl seat-status seat-stream --no-pager 2>&1 | head -n 20
     
     echo ""
     echo "=== Stream session (MoonDeckStream) ==="

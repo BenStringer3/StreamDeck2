@@ -20,7 +20,7 @@ STEAM_BIN="/usr/bin/steam"
 REAL_BIN="__REAL_BIN__"
 
 if [[ -z "${DISPLAY:-}" ]]; then
-    log_wrapper "WARN: DISPLAY is not set (Sunshine typically sets DISPLAY=:99)"
+    log_wrapper "WARN: DISPLAY is not set (streamdeck-xwayland-run sets it to the stream's Xwayland)"
 fi
 
 if [[ ! -x "$REAL_BIN" ]]; then
@@ -36,8 +36,8 @@ shutdown_steam() {
         log_wrapper "No Steam processes to shut down"
         return
     fi
-    log_wrapper "Shutting down Steam on :99"
-    timeout 10 env DISPLAY=:99 WAYLAND_DISPLAY= "$STEAM_BIN" -shutdown &>/dev/null || true
+    log_wrapper "Shutting down Steam on ${DISPLAY:-}"
+    timeout 10 env WAYLAND_DISPLAY= "$STEAM_BIN" -shutdown &>/dev/null || true
     local i=0
     while [[ $i -lt 15 ]] && pgrep -u "$(whoami)" -f '[s]team' &>/dev/null; do
         sleep 1; i=$((i + 1))
@@ -57,7 +57,7 @@ shutdown_steam
 
 # Buddy will start Steam via steam_exec_override (steam-headless) with the
 # game URI on the command line. Do NOT pre-launch Steam here — Steam's
-# singleton IPC unreliably forwards URIs on the headless :99 display (CEF
+# singleton IPC unreliably forwards URIs on the headless stream display (CEF
 # degraded mode drops IPC messages). Direct command-line URI is reliable.
 
 # --- Stale MoonDeckStream singleton cleanup ---

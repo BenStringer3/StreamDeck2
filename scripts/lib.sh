@@ -71,7 +71,7 @@ nvidia_render_node() {
 # Sunshine's virtual input devices (libvirtualhid): "libvirtualhid *" for its keyboard, mice,
 # touchscreen and pen tablet, created when Sunshine starts, and "Sunshine (libvirtualhid) *" for the
 # gamepad of each client controller. The same names as
-# udev/85-streamdeck-sunshine-input-isolation.rules.template and xorg/99-streamdeck.conf.template.
+# udev/72-streamdeck-stream-seat.rules and udev/85-streamdeck-sunshine-input-isolation.rules.
 # Sunshine chooses the names: a release that renames its devices needs all three updated, and
 # install.sh's health check fails until they are.
 
@@ -103,23 +103,18 @@ sunshine_input_events() {
     done
 }
 
-check_xorg_display() {
-    local display="${1:-:99}"
-    if ! DISPLAY="$display" xrandr --query &>/dev/null; then
-        log_error "Xorg display $display not accessible"
+# The stream sway is running and has published its Xwayland display.
+check_stream_display() {
+    local display
+    if ! systemctl is-active --quiet streamdeck-sway.service; then
+        log_error "streamdeck-sway.service is not active"
+        return 1
+    fi
+    if ! display="$(cat /run/streamdeck-sway/display 2>/dev/null)" || [[ -z "$display" ]]; then
+        log_error "streamdeck-sway has not published its Xwayland display (/run/streamdeck-sway/display)"
         return 1
     fi
     return 0
-}
-
-check_xorg_mode() {
-    local display="${1:-:99}"
-    local expected_mode="${2:-1280x800}"
-    if DISPLAY="$display" xrandr --query 2>/dev/null | grep -q "$expected_mode"; then
-        return 0
-    fi
-    log_error "Expected mode $expected_mode not found on display $display"
-    return 1
 }
 
 check_sunshine_service() {

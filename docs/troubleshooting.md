@@ -8,16 +8,16 @@ The installer needs the **desktop user** (MoonDeck Buddy / Steam). With **`sudo 
 
 Logs are collected automatically (install and test-full-cycle both run `collect-logs.sh`). To capture logs manually, run `./collect-logs.sh`. The bundle includes:
 
-- Sunshine and Xorg logs
+- Sunshine and sway logs, sway's outputs and inputs, the stream seat
 - **MoonDeck Buddy:** `/tmp/moondeck*.log`, user journal for `moondeckbuddy.service` / `moondeckbuddy-gui-session.service`, and `~/.config/moondeckbuddy/settings.json`
 - A grep summary for Buddy/MoonDeck (errors, port, listen, pair, etc.)
 - **`steam-game-launch.txt`** — Buddy `steam://` / AppID watch lines plus Steam log greps (`gameprocess_log`, `console-linux`, `webhelper`) to see whether a game ever entered Steam's running list
 
 Common issues:
 
-1. **Xorg not starting**: Check NVIDIA driver, `journalctl -u streamdeck-xorg`, and `/etc/X11/xorg.conf.d/99-streamdeck.conf` (dummy driver + modeline).
-2. **Sunshine can't see display**: Verify `DISPLAY=:99` is set correctly (Xorg backend). On sway: `Fatal: Unable to find display or encoder` means Sunshine started before sway's output; `Failed to open DRM render node` means `adapter_name` is not a `/dev/dri/renderD*` path.
-3. **sway backend: game never appears / Wine hangs at start**: sway's output is in `journalctl _COMM=sway _UID=$(id -u streamdeck)`, not the unit journal. `/run/streamdeck-sway/display` must hold the Xwayland display; `BUDDY_USER` needs both the `xhost` grant and write access to `/tmp/.X11-unix/X<N>` (sway's config does both), otherwise Wine's desktop process deadlocks.
+1. **sway not starting**: `journalctl -u streamdeck-sway` for the unit, `journalctl _COMM=sway _UID=$(id -u streamdeck)` for sway's own output (it runs in its logind session's scope). Check the NVIDIA render node (`WLR_RENDER_DRM_DEVICE` in the unit) and the stream seat (`loginctl seat-status seat-stream`).
+2. **Sunshine can't see display**: `Fatal: Unable to find display or encoder` means Sunshine started before sway's output; `Failed to open DRM render node` means `adapter_name` is not a `/dev/dri/renderD*` path.
+3. **Game never appears / Wine hangs at start**: sway's output is in `journalctl _COMM=sway _UID=$(id -u streamdeck)`, not the unit journal. `/run/streamdeck-sway/display` must hold the Xwayland display; `BUDDY_USER` needs both the `xhost` grant and write access to `/tmp/.X11-unix/X<N>` (sway's config does both), otherwise Wine's desktop process deadlocks.
 4. **Encoder init fails**: Check NVENC availability with `nvidia-smi`
 4. **Buddy not running**: Start with `systemctl --user start moondeckbuddy.service` (as your desktop user, not root). If autostart was never set up: `MoonDeckBuddy --enable-autostart` then `systemctl --user enable --now moondeckbuddy.service`. See [docs/installing.md](installing.md) for BUDDY_USER.
 5. **First pairing**: Pairing and general behaviour are described in the [MoonDeck plugin docs](https://github.com/FrogTheFrog/moondeck); the plugin explicitly requires Buddy installed on the host
@@ -122,13 +122,13 @@ You see the stream (black screen + mouse pointer) for several seconds, no Steam/
 1. **Confirm:** Check `moondeckstream.log` or `moondeck-diagnostics.txt` for `Failed to read ENV regex from shared memory!`.
 2. **Buddy running:** `systemctl --user is-active moondeckbuddy.service` (as your desktop user).
 3. **TMPDIR fix:** Install sets `TMPDIR=/tmp` for MoonDeckStream in Sunshine's app command and adds `TMPDIR=/tmp` to the Buddy service override. Re-run `sudo ./install.sh`. If you installed before that change, add `Environment=TMPDIR=/tmp` to `~/.config/systemd/user/moondeckbuddy.service.d/override.conf`, then `systemctl --user daemon-reload && systemctl --user restart moondeckbuddy.service`.
-4. **Workaround:** Use the **"Steam Big Picture"** Sunshine app to stream Big Picture on `:99` without MoonDeckStream/Buddy IPC.
+4. **Workaround:** Use the **"Steam Big Picture"** Sunshine app to stream Big Picture on the stream display without MoonDeckStream/Buddy IPC.
 
 ## Steam/game on physical monitor; Deck shows black screen with cursor
 
-Steam (and the game) start correctly, but they appear on your **physical monitor**. Sunshine captures display :99, which has nothing on it.
+Steam (and the game) start correctly, but they appear on your **physical monitor**. Sunshine captures the stream sway, which has nothing on it.
 
-**Root cause:** Buddy launches Steam in the desktop session instead of on `:99`. The install configures Buddy's `steam_exec_override` to `/usr/local/bin/steam-headless` and captures `DISPLAY=:99` via `env_capture_regex`.
+**Root cause:** Buddy launches Steam in the desktop session instead of on the stream's Xwayland. The install configures Buddy's `steam_exec_override` to `/usr/local/bin/steam-headless` and captures the stream's `DISPLAY` via `env_capture_regex`.
 
 **What to do:**
 
@@ -141,9 +141,9 @@ Steam Big Picture appears on the stream, but the game does not start and the str
 
 **Root cause (three layers, any one blocks the launch):**
 
-1. **GLX vendor mismatch.** The Sunshine service sets `__GLX_VENDOR_LIBRARY_NAME=nvidia` (for NVENC). Buddy captures this and passes it to Steam. But Xorg `:99` (dummy driver) only provides `DRISWRAST` (Mesa software GLX). NVIDIA's client-side GLX can't negotiate with Mesa's server-side GLX, so Steam's CEF compositor fails: `CreateOutputWindow: failed to acquire a gl context`. In degraded mode, CEF silently drops all game launch commands.
+1. **GLX vendor mismatch.** The Sunshine service sets `__GLX_VENDOR_LIBRARY_NAME=nvidia` (for NVENC). Buddy captures this and passes it to Steam. A dummy-driver X server only provides `DRISWRAST` (Mesa software GLX), where NVIDIA's client-side GLX can't negotiate with Mesa's server-side GLX, so Steam's CEF compositor fails: `CreateOutputWindow: failed to acquire a gl context`. In degraded mode, CEF silently drops all game launch commands. Whether the stream's Xwayland, whose glamor runs on the NVIDIA GPU, still needs the workaround below is unverified.
 
-2. **Launch-options dialog blocks.** Buddy sends `steam://launch/<AppID>/dialog`. For games with multiple launch configs (e.g. Satisfactory: with/without EAC), both `/dialog` and `rungameid` show a config selection dialog. On the dummy display, CEF can't render this dialog (`X_PutImage BadMatch`), so the launch blocks silently. Games without multiple configs (e.g. Horizon Forbidden West) are unaffected and launch normally.
+2. **Launch-options dialog blocks.** Buddy sends `steam://launch/<AppID>/dialog`. For games with multiple launch configs (e.g. Satisfactory: with/without EAC), both `/dialog` and `rungameid` show a config selection dialog. On the headless display, CEF can't render this dialog (`X_PutImage BadMatch`), so the launch blocks silently. Games without multiple configs (e.g. Horizon Forbidden West) are unaffected and launch normally.
 
 3. **Shader cache dialog blocks.** Games with a pending Vulkan shader pre-cache download trigger a "Processing Vulkan Shaders" progress dialog during the launch pipeline (`GameAction … ProcessingShaderCache waiting for user response`). On the headless display CEF can't render this dialog, so the launch hangs indefinitely. This affects any game whose shader cache was not fully downloaded — check `~/.local/share/Steam/logs/content_log.txt` for `update started : download 0/<N>` with a non-zero N and `result Suspended`.
 
@@ -161,7 +161,7 @@ The install also sets Buddy's `steam_exec_override` to `/usr/local/bin/steam-hea
 
 1. Check **steam-game-launch.txt** sections 1-6 in the log bundle. If section 1 shows `Started watching AppID` but sections 2-3 show no `Adding process`, the game never launched.
 2. Check **section 5** (`console_log.txt` GameAction steps) for the last `LaunchApp changed task to` line. If it ends at `ProcessingShaderCache waiting for user response`, the shader cache dialog blocked the launch.
-3. Check `webhelper.txt` for `BadMatch` / `X_PutImage` errors — indicates CEF can't render on the dummy driver.
+3. Check `webhelper.txt` for `BadMatch` / `X_PutImage` errors — indicates CEF can't render on the stream display.
 4. Check `content_log.txt` for `AppID <N> update started` with incomplete download — a suspended shader cache download triggers the blocking dialog.
 
 **MoonDeck "Failed to launch app in time!":** This message is from the **MoonDeck plugin** (Steam Deck), not Moonlight. MoonDeck polls Buddy for the game's app state; if the game never enters Steam's "running" list, MoonDeck hits its launch timeout and ends the stream. Root cause: the game never started on the host (see above).
@@ -173,16 +173,16 @@ Moonlight client input (trackpad, mouse, keyboard) from the Steam Deck leaks int
 **Root cause:** Hyprland (or any Wayland compositor) uses libinput to enumerate input devices via udev, filtering on `ID_INPUT=1`. For each device discovered, wlroots calls logind's `TakeDevice`, which opens the device **as root** — completely bypassing file permissions (GROUP/MODE) and ACLs. logind passes the fd to the compositor. Sunshine's virtual devices (`libvirtualhid Keyboard`, `libvirtualhid Mouse`, …, and `Sunshine (libvirtualhid) <controller>` per gamepad) have `ID_INPUT=1` set by systemd's `60-input-id.rules`, so libinput detects them and Hyprland receives input.
 
 **Diagnose:** In the test summary / `input-pipeline-summary.txt`:
-- `install.sh`'s health check `✗ Sunshine input devices reach the desktop` (or `✗ No Sunshine input device named …`: Sunshine renamed its devices; update the patterns in `scripts/lib.sh`, the udev rule and the Xorg template) or `FAIL: Desktop has Sunshine input devices open (trackpad moves PC cursor)` confirms the leak.
+- `install.sh`'s health check `✗ Sunshine input devices reach the desktop` (or `✗ No Sunshine input device named …`: Sunshine renamed its devices; update the patterns in `scripts/lib.sh` and both udev rules) or `FAIL: Desktop compositor has Sunshine input devices open (trackpad moves PC cursor)` confirms the leak.
 - `hyprctl devices` listing `libvirtualhid-*` devices confirms it on Hyprland.
 - `lsof /dev/input/eventN` showing `Hyprland` (or your compositor) confirms the fd leak.
-- `udevadm info -q property /sys/devices/virtual/input/inputN/eventM` — if `LIBINPUT_IGNORE_DEVICE` is missing or not `1`, the fix is not applied.
+- `udevadm info -q property /sys/devices/virtual/input/inputN/eventM`: Sunshine's keyboard and mice must have `ID_SEAT=seat-stream`, its gamepads `LIBINPUT_IGNORE_DEVICE=1`. Otherwise the rules are not applied.
 
-**Fix:** Re-run `sudo ./install.sh`. The udev rules (`85-streamdeck-sunshine-input-isolation.rules`) set `LIBINPUT_IGNORE_DEVICE=1` on the child event devices, which tells libinput to skip them entirely. The desktop compositor never detects them and never calls TakeDevice. For Xorg :99 (streaming session), the InputClass in `99-streamdeck.conf` uses `Driver "evdev"` (xf86-input-evdev), which does not check `LIBINPUT_IGNORE_DEVICE` and opens devices directly via file permissions (`GROUP=streamdeck`, `MODE=0660`). Requires `xf86-input-evdev` package. After install, restart Sunshine: `sudo systemctl restart streamdeck-sunshine`. Start a new Moonlight session.
+**Fix:** Re-run `sudo ./install.sh`. `72-streamdeck-stream-seat.rules` puts the keyboard and mice on `seat-stream`, which libinput on `seat0` skips; `85-streamdeck-sunshine-input-isolation.rules` sets `LIBINPUT_IGNORE_DEVICE=1` on the gamepads, which libinput skips entirely. The desktop compositor never detects them and never calls TakeDevice. After install, restart Sunshine: `sudo systemctl restart streamdeck-sunshine`. Start a new Moonlight session.
 
-**If the issue persists after install:** The compositor retains open file descriptors from before the fix. Restarting Sunshine destroys and recreates the uinput devices, so libinput re-evaluates with the new LIBINPUT_IGNORE_DEVICE property. Verify with: `udevadm info -q property /sys/devices/virtual/input/inputN/eventM | grep LIBINPUT`.
+**If the issue persists after install:** The compositor retains open file descriptors from before the fix. Restarting Sunshine destroys and recreates the uinput devices, so libinput re-evaluates with the new LIBINPUT_IGNORE_DEVICE property. Verify with: `udevadm info -q property /sys/devices/virtual/input/inputN/eventM | grep -E 'LIBINPUT|ID_SEAT'`.
 
-## sway: keyboard and mouse from the Deck do nothing
+## Keyboard and mouse from the Deck do nothing
 
 The gamepad works but the trackpad cursor and keys do nothing in the game. The stream sway takes Sunshine's keyboard and mice through its logind session on `seat-stream`.
 
@@ -193,22 +193,9 @@ The gamepad works but the trackpad cursor and keys do nothing in the game. The s
 
 **Fix:** re-run `sudo ./install.sh`, which checks the seat and sway's active session.
 
-## sway: suspend or power-off asks for a password
+## Suspend or power-off asks for a password
 
 The stream user's session counts as another user logged in, so logind needs the `*-multiple-sessions` polkit actions. `/etc/polkit-1/rules.d/50-streamdeck-stream-session.rules` grants them to `BUDDY_USER`. If it is missing, re-run `sudo ./install.sh`; if `BUDDY_USER` is not the desktop user, re-run it with `BUDDY_USER=<desktop user>`.
-
-## Xorg :99 does not have Sunshine device open (no input on Steam Deck)
-
-Desktop isolation passes (trackpad doesn't move PC cursor), but no input works on the Steam Deck stream — the cursor is motionless.
-
-**Root cause:** Xorg :99 discovers input devices by enumerating udev and filtering for the `seat` tag. Additionally, Xorg checks the `ID_SEAT` property — if it is set to a value other than `seat0`, Xorg silently drops the device. `73-seat-late.rules` contains `IMPORT{parent}="ID_SEAT"`, which propagates any `ID_SEAT` set on a parent input device (e.g. `input307`) down to the child event device (e.g. `event19`). If the parent has `ID_SEAT=stream0`, the child inherits it and Xorg never adds it.
-
-**Diagnose:** In the test summary / `input-pipeline-summary.txt`:
-- `FAIL: Xorg :99 (streamdeck) does not have Sunshine device open` confirms the problem.
-- `Xorg.99.log` will show NO "config/udev: Adding input device libvirtualhid Mouse" lines — the devices are silently dropped before driver selection.
-- `udevadm info -q property /sys/devices/virtual/input/inputN/eventM | grep ID_SEAT` — if `ID_SEAT` is set to anything other than `seat0` (e.g. `stream0`), that's the cause.
-
-**Fix:** Re-run `sudo ./install.sh`. The udev rules must NOT set `ID_SEAT` on parent devices (it was previously set as defense-in-depth but causes this exact problem). The child rules set only `GROUP`, `MODE`, `LIBINPUT_IGNORE_DEVICE=1`, and `TAG+="seat"`. Verify with `sudo ./scripts/experiment-seat-tag.sh` — check that `ID_SEAT` is `(unset)` or `seat0` on all child event devices.
 
 ## Resolution / scaling (black borders, wrong size)
 

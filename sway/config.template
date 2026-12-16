@@ -1,6 +1,5 @@
 # Headless sway for Sunshine (capture = wlr). Games run on its Xwayland as X11 clients; their
-# Vulkan present stays on the GPU (DRI3 + explicit sync), unlike the dummy-driver Xorg, where
-# Wine/Proton copies every frame through the CPU.
+# Vulkan present stays on the GPU (DRI3 + explicit sync), not copied through the CPU.
 output HEADLESS-1 mode 1280x800@60Hz position 0 0
 xwayland force
 default_border none

@@ -1,0 +1,17 @@
+# StreamDeck Sunshine input isolation: Moonlight's gamepads do not reach the desktop compositor.
+#
+# Problem: a Wayland compositor (Hyprland, ...) uses libinput to enumerate input devices via udev,
+# and wlroots opens each one through logind's TakeDevice, as root, whatever the node's permissions.
+# A Sunshine device it opens sends Moonlight's input to the PC desktop.
+#
+# Sunshine's keyboard, mice, touchscreen and pen are on the stream seat
+# (72-streamdeck-stream-seat.rules), so libinput on seat0 already skips them, and this rule leaves
+# them alone. Its gamepads ("Sunshine (libvirtualhid) <controller>") stay on seat0, because games run
+# as BUDDY_USER and open them directly through seat0's uaccess ACL; LIBINPUT_IGNORE_DEVICE=1 keeps
+# the desktop's libinput off them.
+#
+# SUBSYSTEMS/ATTRS (plural) match the child event devices (e.g. event19) through their parent's
+# name. The same name patterns are in scripts/lib.sh (is_sunshine_input), which install.sh's health
+# check uses to catch a Sunshine release that renames them.
+
+SUBSYSTEMS=="input", ATTRS{name}=="libvirtualhid *|Sunshine (libvirtualhid) *", ENV{ID_SEAT}!="seat-stream", ENV{LIBINPUT_IGNORE_DEVICE}="1"

@@ -149,161 +149,74 @@ else
     pass "Sunshine virtual gamepad present: $SUNSHINE_EVENT"
 fi
 
-# --- UDEV + PERMS ---
-section "UDEV + PERMS" >> "$DETAIL"
-UDEV_FAIL=0
+# --- UDEV (gamepad) ---
+# The gamepad stays on seat0, where logind's uaccess ACL lets the game (BUDDY_USER) open it, and
+# carries LIBINPUT_IGNORE_DEVICE=1 so the desktop compositor's libinput leaves it alone.
+section "UDEV (gamepad)" >> "$DETAIL"
 if [[ -n "$SUNSHINE_EVENT" ]]; then
     ls -l "$SUNSHINE_EVENT" >> "$DETAIL"
-    stat "$SUNSHINE_EVENT" >> "$DETAIL"
-    udevadm info -q property -n "$SUNSHINE_EVENT" >> "$DETAIL"
-    # GROUP from device node (udev rule sets it; udevadm property may not list GROUP)
-    UDEV_GROUP="$(ls -l "$SUNSHINE_EVENT" 2>/dev/null | awk '{print $4}')" || true
-    UDEV_TAGS=""
-    while IFS= read -r line; do
-        if [[ "$line" == TAGS=* ]]; then UDEV_TAGS="${line#TAGS=}"; fi
-    done < <(udevadm info -q property -n "$SUNSHINE_EVENT" 2>/dev/null)
-    echo "GROUP=$UDEV_GROUP" >> "$DETAIL"
-    echo "TAGS=$UDEV_TAGS" >> "$DETAIL"
-    if [[ "$UDEV_GROUP" != "$STREAM_GROUP" ]]; then
-        echo "Invariant violated: GROUP must be $STREAM_GROUP" >> "$DETAIL"
-        fail "udev GROUP is '$UDEV_GROUP', expected $STREAM_GROUP"
-        UDEV_FAIL=1
+    getfacl -p "$SUNSHINE_EVENT" >> "$DETAIL" 2>&1 || true
+    PAD_PROPS="$(udevadm info -q property -n "$SUNSHINE_EVENT" 2>/dev/null)"
+    echo "$PAD_PROPS" >> "$DETAIL"
+    if grep -qx 'LIBINPUT_IGNORE_DEVICE=1' <<< "$PAD_PROPS"; then
+        pass "gamepad LIBINPUT_IGNORE_DEVICE=1"
     else
-        pass "udev GROUP=$STREAM_GROUP"
+        fail "gamepad lacks LIBINPUT_IGNORE_DEVICE=1 (85-streamdeck-sunshine-input-isolation.rules)"
     fi
-    if echo ",$UDEV_TAGS," | grep -q ',uaccess,'; then
-        echo "Invariant violated: uaccess tag must be absent" >> "$DETAIL"
-        fail "udev TAGS contain uaccess (desktop could grab device)"
-        UDEV_FAIL=1
+    PAD_SEAT="$(sed -n 's/^ID_SEAT=//p' <<< "$PAD_PROPS")"
+    if [[ -z "$PAD_SEAT" || "$PAD_SEAT" == seat0 ]]; then
+        pass "gamepad on seat0"
     else
-        pass "udev no uaccess tag"
+        fail "gamepad on $PAD_SEAT, not seat0: the game cannot open it"
     fi
 else
-    echo "No Sunshine device; skipping udev checks" >> "$DETAIL"
-    skip "udev (no Sunshine device)"
+    echo "No Sunshine gamepad; skipping udev checks" >> "$DETAIL"
+    skip "udev (no Sunshine gamepad)"
 fi
 
-# --- OPEN HANDLES ---
-section "OPEN HANDLES" >> "$DETAIL"
-OPEN_FAIL=0
-if [[ -n "$SUNSHINE_EVENT" ]]; then
-    if command -v lsof &>/dev/null; then
-        LSOF_OUT="$(sudo lsof "$SUNSHINE_EVENT" 2>&1)" || true
-        echo "$LSOF_OUT" >> "$DETAIL"
-        X99_PIDS="$(pgrep -u "$STREAM_USER" -x Xorg 2>/dev/null || true)"
-        DESKTOP_HAS_IT=0
-        X99_HAS_IT=0
-        while IFS= read -r line; do
-            [[ -z "$line" ]] || [[ "$line" =~ ^COMMAND ]] || [[ "$line" =~ ^lsof ]] || continue
-            pid="$(echo "$line" | awk '{print $2}')"
-            [[ -z "$pid" ]] || [[ ! "$pid" =~ ^[0-9]+$ ]] && continue
-            comm="$(ps -o comm= -p "$pid" 2>/dev/null || echo "?")"
-            echo "  PID $pid ($comm)" >> "$DETAIL"
-            if echo "$X99_PIDS" | grep -q "^${pid}$"; then
-                X99_HAS_IT=1
-            else
-                DESKTOP_HAS_IT=1
-            fi
-        done <<< "$LSOF_OUT"
-        if [[ $DESKTOP_HAS_IT -ne 0 ]]; then
-            fail "Desktop/compositor has Sunshine device open (leakage)"
-            OPEN_FAIL=1
-        else
-            pass "Desktop does not have Sunshine device open"
-        fi
-        if [[ $X99_HAS_IT -eq 0 ]] && [[ -n "$X99_PIDS" ]]; then
-            fail "Xorg :99 ($STREAM_USER) does not have Sunshine device open"
-            OPEN_FAIL=1
-        elif [[ $X99_HAS_IT -eq 1 ]]; then
-            pass "Xorg :99 has Sunshine device open"
-        else
-            skip "Xorg :99 not running or no PIDs"
-        fi
-    elif command -v fuser &>/dev/null; then
-        FUSER_OUT="$(sudo fuser -v "$SUNSHINE_EVENT" 2>&1)" || true
-        echo "$FUSER_OUT" >> "$DETAIL"
-        pass "fuser used (lsof not installed)"
-        # Still check who has it
-        if echo "$FUSER_OUT" | grep -q "$STREAM_USER"; then
-            pass "$STREAM_USER has device (from fuser)"
-        else
-            fail "$STREAM_USER may not have device; fuser output above"
-        fi
-    else
-        echo "ERROR: neither lsof nor fuser available" >> "$DETAIL"
-        fail "lsof and fuser missing; cannot check open handles"
-        OPEN_FAIL=1
-    fi
-else
-    echo "No Sunshine device" >> "$DETAIL"
-    skip "open handles (no Sunshine device)"
-fi
-
-# --- OPEN HANDLES (all Sunshine devices: mouse, keyboard, gamepad, etc.) ---
-# Who has each device matters for "cursor not moving in game" vs "linked cursor on desktop"
+# --- OPEN HANDLES (all Sunshine devices: keyboard, mice, gamepad) ---
+# The stream sway (its main PID) must hold the keyboard and mice; no desktop compositor may hold any
+# Sunshine device (that is what moves the PC cursor). Games hold the gamepad, as BUDDY_USER.
 section "OPEN HANDLES (all Sunshine devices)" >> "$DETAIL"
-X99_PIDS_ALL="$(pgrep -u "$STREAM_USER" -x Xorg 2>/dev/null || true)"
+SWAY_PID="$(systemctl show -p MainPID --value streamdeck-sway.service 2>/dev/null || echo 0)"
+COMPOSITORS='^(Hyprland|sway|kwin_wayland|gnome-shell|mutter|Xorg|Xwayland|weston|labwc|niri|river|wayfire|cosmic-comp)$'
 DESKTOP_HAS_SUNSHINE=0
+SWAY_HAS_KEYBOARD=0
 FOUND_SUNSHINE_DEVICE=0
-while IFS=$'\t' read -r event name; do
-    [[ -n "$event" ]] || continue
-    FOUND_SUNSHINE_DEVICE=1
-    ev="/dev/input/$event"
-    echo "--- $ev ($name) ---" >> "$DETAIL"
-    # Record device node perms (GROUP=STREAM_GROUP from udev expected)
-    ls -l "$ev" >> "$DETAIL" 2>/dev/null || true
-    if command -v lsof &>/dev/null; then
+if ! command -v lsof &>/dev/null; then
+    fail "lsof missing; cannot check open handles"
+else
+    while IFS=$'\t' read -r event name; do
+        [[ -n "$event" ]] || continue
+        FOUND_SUNSHINE_DEVICE=1
+        ev="/dev/input/$event"
+        echo "--- $ev ($name) ---" >> "$DETAIL"
         LSOF_ALL="$(sudo lsof "$ev" 2>&1)" || true
         echo "$LSOF_ALL" >> "$DETAIL"
         while IFS= read -r line; do
             [[ "$line" =~ ^(COMMAND|[[:space:]]*$) ]] && continue
-            pid="$(echo "$line" | awk '{print $2}')"
+            pid="$(awk '{print $2}' <<< "$line")"
             [[ "$pid" =~ ^[0-9]+$ ]] || continue
             comm="$(ps -o comm= -p "$pid" 2>/dev/null || echo "?")"
             user="$(ps -o user= -p "$pid" 2>/dev/null || echo "?")"
-            if echo "$X99_PIDS_ALL" | grep -q "^${pid}$"; then
-                echo "  -> PID $pid ($comm) user=$user [Xorg :99]" >> "$DETAIL"
+            if [[ "$pid" == "$SWAY_PID" ]]; then
+                echo "  -> PID $pid ($comm) user=$user [stream sway]" >> "$DETAIL"
+                [[ "$name" == "libvirtualhid Keyboard" ]] && SWAY_HAS_KEYBOARD=1
             else
                 echo "  -> PID $pid ($comm) user=$user" >> "$DETAIL"
-                # Desktop leakage: non-root, non-stream process has Sunshine device open
-                if [[ "$user" != "root" ]] && [[ "$user" != "$STREAM_USER" ]]; then
-                    DESKTOP_HAS_SUNSHINE=1
-                fi
+                [[ "$comm" =~ $COMPOSITORS ]] && DESKTOP_HAS_SUNSHINE=1
             fi
         done <<< "$LSOF_ALL"
+    done <<< "$(sunshine_input_events)"
+    if [[ $DESKTOP_HAS_SUNSHINE -ne 0 ]]; then
+        fail "Desktop compositor has Sunshine input devices open (trackpad moves PC cursor)"
+    elif [[ $FOUND_SUNSHINE_DEVICE -ne 0 ]]; then
+        pass "Desktop does not have Sunshine input devices open"
     fi
-done <<< "$(sunshine_input_events)"
-if [[ $DESKTOP_HAS_SUNSHINE -ne 0 ]]; then
-    fail "Desktop has Sunshine input devices open (trackpad moves PC cursor)"
-elif [[ $FOUND_SUNSHINE_DEVICE -ne 0 ]]; then
-    pass "Desktop does not have Sunshine input devices open"
-fi
-
-# --- XORG :99 (XINPUT) ---
-section "XORG :99 (XINPUT)" >> "$DETAIL"
-XAUTHORITY_PATH=""
-for pid in $(pgrep -x Xorg 2>/dev/null); do
-    cmd="$(ps eww -p "$pid" 2>/dev/null | tr '\0' '\n' | grep -E '^-auth|Xorg.*:99' || true)"
-    if ps -o args= -p "$pid" 2>/dev/null | grep -q ':99'; then
-        if echo "$cmd" | grep -qE '\-auth'; then
-            XAUTHORITY_PATH="$(ps eww -p "$pid" 2>/dev/null | tr '\0' '\n' | grep -oE '\-auth[[:space:]]+[^[:space:]]+' | head -1 | awk '{print $2}')"
-        fi
-        break
-    fi
-done
-[[ -z "$XAUTHORITY_PATH" ]] && XAUTHORITY_PATH="/home/$STREAM_USER/.Xauthority"
-echo "XAUTHORITY_PATH=$XAUTHORITY_PATH" >> "$DETAIL"
-if ! command -v xinput &>/dev/null; then
-    echo "xinput not installed" >> "$DETAIL"
-    skip "xinput not installed"
-else
-    XINPUT_OUT="$OUT_DIR/xinput-list.txt"
-    if sudo -u "$STREAM_USER" env DISPLAY=:99 XAUTHORITY="$XAUTHORITY_PATH" xinput list &> "$XINPUT_OUT"; then
-        cat "$XINPUT_OUT" >> "$DETAIL"
-        pass "xinput list (Xorg :99) succeeded"
-    else
-        cat "$XINPUT_OUT" >> "$DETAIL"
-        fail "xinput list failed (see detail)"
+    if [[ $SWAY_HAS_KEYBOARD -eq 1 ]]; then
+        pass "Stream sway has Sunshine's keyboard open"
+    elif [[ $FOUND_SUNSHINE_DEVICE -ne 0 ]]; then
+        fail "Stream sway does not have Sunshine's keyboard open (loginctl seat-status seat-stream)"
     fi
 fi
 
