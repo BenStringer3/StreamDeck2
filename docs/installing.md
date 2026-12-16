@@ -47,13 +47,14 @@ A per-game app lets a Moonlight client start one game directly, e.g. from a Stea
 
 - **Start:** Moonlight wakes the host (Wake-on-LAN to the paired host's MAC) and Sunshine runs the game's command as `BUDDY_USER` under `systemd-inhibit --what=sleep --mode=block`, so the host cannot suspend mid-stream.
 - **Quit:** when the client quits the app (Moonlight's *Quit app after stream* setting, or quitting from the Moonlight menu), Sunshine asks the game to exit, waits `exit-timeout` (10 s), then terminates it. `systemd-inhibit` exits with the game and the sleep block is released.
-- **Disconnect without quitting:** the game keeps running so the client can resume. After 30 minutes with no client streaming, `streamdeck-idle-quit.service` stops it the same way. Change the timeout with `STREAMDECK_IDLE_QUIT_SECONDS` in a drop-in (`systemctl edit streamdeck-idle-quit`).
+- **Disconnect without quitting:** the game keeps running so the client can resume. After 30 minutes with no client streaming, `streamdeck-idle-quit.service` stops it the same way. Set a game's own limit with `"idle_quit_seconds"` in its entry, or change the default with `STREAMDECK_IDLE_QUIT_SECONDS` in a drop-in (`systemctl edit streamdeck-idle-quit`). It checks once a minute.
 
 List the games in **`~BUDDY_USER/.config/streamdeck/games.json`** (machine-local, not in the repo) and re-run `sudo ./install.sh`:
 
 ```json
 [
-  {"name": "inFAMOUS", "command": ["/home/ben/.local/bin/rpcs3-streamdeck", "/home/ben/Games/ps3/inFamous-BCES00220/PS3_GAME/USRDIR/EBOOT.BIN"]}
+  {"name": "inFAMOUS", "command": ["/home/ben/.local/bin/rpcs3-streamdeck", "/home/ben/Games/ps3/inFamous-BCES00220/PS3_GAME/USRDIR/EBOOT.BIN"]},
+  {"name": "GTA VI", "command": ["/home/ben/.local/bin/gta6-streamdeck"], "idle_quit_seconds": 300}
 ]
 ```
 
@@ -66,8 +67,7 @@ From the file, `install.sh` generates:
 | Entries appended to `~STREAM_USER/.config/sunshine/apps.json` | One app per game, with `exit-timeout` |
 | `/etc/sudoers.d/streamdeck-games` | `STREAM_USER` may run exactly each listed command as `BUDDY_USER` |
 | `/etc/polkit-1/rules.d/50-streamdeck-inhibit.rules` | `STREAM_USER` may take a blocking sleep inhibitor (logind denies this to processes outside a login session by default) |
-
-| `/usr/local/bin/streamdeck-idle-quit` + `streamdeck-idle-quit.service` | Stops a game no client has streamed for 30 minutes |
+| `/usr/local/bin/streamdeck-idle-quit` + `streamdeck-idle-quit.service` | Stops a game no client has streamed for 30 minutes, or its `idle_quit_seconds` |
 
 Without the file, the sudoers and polkit rules and the idle-quit service are removed.
 
