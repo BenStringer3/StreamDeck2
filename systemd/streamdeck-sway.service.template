@@ -25,6 +25,9 @@ Environment=XDG_SEAT=seat-stream XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user
 # games directly, on seat0).
 Environment=WLR_BACKENDS=headless,libinput
 Environment=WLR_HEADLESS_OUTPUTS=1
+# Sunshine creates its keyboard and mice when it starts, after sway: start with none and take them
+# as they appear (else wlroots' libinput backend refuses to start).
+Environment=WLR_LIBINPUT_NO_DEVICES=1
 # Render (and give Xwayland DRI3) on the NVIDIA GPU, so Wine/Proton's Vulkan present stays on the GPU.
 Environment=WLR_RENDERER=gles2
 Environment=WLR_RENDER_DRM_DEVICE=__RENDER_NODE__
