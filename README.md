@@ -1,6 +1,6 @@
 # Stream your Linux PC to a Steam Deck (Moonlight + Sunshine)
 
-This repo is a **set of install scripts** that turn a **Linux gaming PC with an NVIDIA GPU** into a **headless-friendly Moonlight host**: you keep using your normal desktop, while a **separate, invisible X11 session** captures **1280×800** video for the Deck. It is built around **Sunshine** on the PC, **Moonlight** on the Deck, and the **MoonDeck** plugin so you browse your **Steam library on the Deck**; games run and stream from the host.
+This repo is a **set of install scripts** that turn a **Linux gaming PC with an NVIDIA GPU** into a **headless-friendly Moonlight host**: you keep using your normal desktop, while a **separate, invisible headless sway session** captures **1280×800** video for the Deck. It is built around **Sunshine** on the PC, **Moonlight** on the Deck, and the **MoonDeck** plugin so you browse your **Steam library on the Deck**; games run and stream from the host.
 
 **Philosophy:** as close to **clone, run one installer, pair Moonlight, play** as Linux allows — with **health checks**, **log collection**, and **[troubleshooting](docs/troubleshooting.md)** when something is wrong.
 
@@ -24,7 +24,7 @@ By default the user who runs `sudo` is treated as the account that owns **Steam 
 BUDDY_USER=yourlogin sudo ./install.sh
 ```
 
-Full options (distros, `STREAM_USER`, display number, skipping deps): **[docs/installing.md](docs/installing.md)**.
+Full options (distros, `STREAM_USER`, skipping deps): **[docs/installing.md](docs/installing.md)**. To remove it again: `sudo ./uninstall.sh` ([what it keeps](docs/installing.md#uninstall)).
 
 ## After install
 
@@ -47,7 +47,7 @@ Maintainers and anyone who wants a **guided end-to-end check** (re-runs install,
 | Doc | Purpose |
 |-----|--------|
 | [docs/architecture.md](docs/architecture.md) | How the stream sway, Sunshine, Buddy, audio, and input isolation fit together (diagrams + repo map) |
-| [docs/installing.md](docs/installing.md) | Distros, environment variables, GPU hints |
+| [docs/installing.md](docs/installing.md) | Distros, environment variables, uninstall, GPU hints |
 | [docs/audio-pipeline.md](docs/audio-pipeline.md) | PipeWire TCP bridge and capture path |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Common failures and fixes |
 | [AGENTS.md](AGENTS.md) | Contributor expectations (logging, idempotent installs, etc.) |

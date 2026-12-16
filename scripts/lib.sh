@@ -103,6 +103,23 @@ sunshine_input_events() {
     done
 }
 
+# What install.sh put on the system, for uninstall.sh: one "<kind><TAB><value>" line per item.
+#   file <path>             a file (or symlink) install.sh wrote; removed
+#   dir <path>              a directory install.sh created; removed once empty
+#   unit <name>             a system unit install.sh enabled; disabled and stopped first
+#   reenable <name>         a distribution unit install.sh disabled; enabled again
+#   linger <user>           linger install.sh enabled; disabled
+#   buddy-settings <path>   MoonDeck Buddy settings install.sh changed; restored from
+#                           $STREAMDECK_STATE_DIR/buddy-settings.orig.json
+# Re-runs add to it, so it covers everything any install wrote.
+STREAMDECK_STATE_DIR=/etc/streamdeck
+MANIFEST="$STREAMDECK_STATE_DIR/manifest"
+manifest_add() {
+    local line="$1"$'\t'"$2"
+    mkdir -p "$STREAMDECK_STATE_DIR"
+    grep -qxF "$line" "$MANIFEST" 2>/dev/null || printf '%s\n' "$line" >> "$MANIFEST"
+}
+
 # The stream sway is running and has published its Xwayland display.
 check_stream_display() {
     local display

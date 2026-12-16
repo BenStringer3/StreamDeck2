@@ -159,6 +159,7 @@ sequenceDiagram
 | Path | Role |
 |------|------|
 | `install.sh` | Idempotent setup: deps, Buddy, sway/Sunshine units, stream seat, udev, `sunshine.conf`, `apps.json`, sudoers, per-game apps (`games.json`); health checks; runs `collect-logs.sh` on success and failure |
+| `uninstall.sh` | Removes what `install.sh` recorded in `/etc/streamdeck/manifest`; restores Buddy settings ([installing.md](installing.md#uninstall)) |
 | `collect-logs.sh` | Diagnostics: journald, Sunshine/sway logs, sway outputs and inputs, stream seat, GPU, udev, `apps.json`, Buddy journal, Steam client logs, input-device udev tags |
 | `test-full-cycle.sh` | Runs `install.sh`, health gates, manual Moonlight step, `collect-logs.sh`, `scripts/check-input-pipeline.sh`; Ctrl+C collects logs |
 | `scripts/lib.sh` | Shared logging, health checks (`check_*`), helpers |
