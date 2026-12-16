@@ -433,7 +433,8 @@ fi
 # Generated from the file: the apps.json entries, a sudoers rule per exact command (the stream user
 # runs it as BUDDY_USER), and a polkit rule letting the stream user take the block (logind denies
 # processes outside a login session by default). A client that disconnects without quitting leaves the app
-# running, so streamdeck-idle-quit.service stops a game nobody has streamed for 30 minutes.
+# running, so streamdeck-idle-quit.service stops a game nobody has streamed for 30 minutes, or for
+# the game's own "idle_quit_seconds" (passed to it in the inhibitor's Why).
 # Without the file, the sudoers and polkit rules and the idle-quit service are removed.
 BUDDY_HOME="$(getent passwd "$BUDDY_USER" | cut -d: -f6)"
 GAMES_JSON="$BUDDY_HOME/.config/streamdeck/games.json"
@@ -446,8 +447,9 @@ if [[ -f "$GAMES_JSON" ]]; then
     jq -e 'type == "array" and length > 0 and all(.[];
               (.name | type == "string" and length > 0)
               and (.command | type == "array" and length > 0
-                   and all(.[]; type == "string" and test("^[^\\s,:=\\\\\"]+$"))))' "$GAMES_JSON" >/dev/null \
-        || log_fatal "$GAMES_JSON must be a non-empty list of {\"name\": \"...\", \"command\": [\"/abs/executable\", \"args\"...]}; command arguments may not contain whitespace or , : = \\ \" (see docs/installing.md#per-game-sunshine-apps)"
+                   and all(.[]; type == "string" and test("^[^\\s,:=\\\\\"]+$")))
+              and ((.idle_quit_seconds // 1) | type == "number" and . == floor and . > 0))' "$GAMES_JSON" >/dev/null \
+        || log_fatal "$GAMES_JSON must be a non-empty list of {\"name\": \"...\", \"command\": [\"/abs/executable\", \"args\"...], optional \"idle_quit_seconds\": <positive integer>}; command arguments may not contain whitespace or , : = \\ \" (see docs/installing.md#per-game-sunshine-apps)"
     while IFS= read -r exe; do
         [[ "$exe" == /* && -x "$exe" ]] || log_fatal "Game command is not an executable absolute path: $exe (in $GAMES_JSON)"
     done < <(jq -r '.[].command[0]' "$GAMES_JSON")
@@ -477,6 +479,7 @@ if [[ -f "$GAMES_JSON" ]]; then
         .apps += [$games[0][] | {
             name,
             cmd: ("systemd-inhibit --what=sleep --mode=block --who=streamdeck --why=streaming"
+                  + (if .idle_quit_seconds then ":idle_quit_seconds=\(.idle_quit_seconds)" else "" end)
                   + " sudo -u \($user) HOME=\($home) USER=\($user) XDG_RUNTIME_DIR=/run/user/\($uid)"
                   + " DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\($uid)/bus PULSE_SINK=StreamDeck-Bridge"
                   + " DISPLAY=\($display) " + (.command | join(" "))),

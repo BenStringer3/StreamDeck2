@@ -1,5 +1,7 @@
 #!/bin/bash
-# Quits a per-game app once no client has been streaming it for STREAMDECK_IDLE_QUIT_SECONDS.
+# Quits a per-game app once no client has been streaming it for its idle limit: the game's
+# "idle_quit_seconds" in games.json, which install.sh puts in the inhibitor's Why
+# ("streaming:idle_quit_seconds=N"), else STREAMDECK_IDLE_QUIT_SECONDS.
 # Installed to /usr/local/bin/streamdeck-idle-quit by install.sh; runs as BUDDY_USER
 # (streamdeck-idle-quit.service).
 #
@@ -15,7 +17,7 @@
 
 set -euo pipefail
 
-IDLE_LIMIT="${STREAMDECK_IDLE_QUIT_SECONDS:-1800}"
+DEFAULT_IDLE_LIMIT="${STREAMDECK_IDLE_QUIT_SECONDS:-1800}"
 POLL_SECONDS=60
 GAME_EXIT_TIMEOUT=10
 
@@ -23,15 +25,17 @@ log() {
     echo "$*" >&2
 }
 
-# Process group of the running per-game app, or nothing.
-game_pgid() {
-    local pid
-    pid="$(systemd-inhibit --list --no-legend --no-pager \
-        | awk '$1 == "streamdeck" && $NF == "block" && !pid { pid = $4 } END { print pid }')"
-    if [[ -n "$pid" ]]; then
-        # The app may exit between the two reads; that is the same as no app.
-        ps -o pgid= -p "$pid" | tr -d ' ' || true
-    fi
+# "<process group> <idle limit>" of the running per-game app, or nothing. The app's Why has no
+# spaces (install.sh writes it), so it is the second-to-last column.
+game_app() {
+    local pid why pgid limit
+    read -r pid why < <(systemd-inhibit --list --no-legend --no-pager \
+        | awk '$1 == "streamdeck" && $NF == "block" { print $4, $(NF-1); exit }') || return 0
+    # The app may exit between the two reads; that is the same as no app.
+    pgid="$(ps -o pgid= -p "$pid" | tr -d ' ')" || return 0
+    limit="$DEFAULT_IDLE_LIMIT"
+    [[ "$why" =~ :idle_quit_seconds=([0-9]+)$ ]] && limit="${BASH_REMATCH[1]}"
+    echo "$pgid $limit"
 }
 
 encoder_sessions() {
@@ -40,8 +44,8 @@ encoder_sessions() {
 }
 
 quit_game() {
-    local pgid="$1"
-    log "No client for ${IDLE_LIMIT}s: stopping per-game app (process group $pgid)"
+    local pgid="$1" limit="$2"
+    log "No client for ${limit}s: stopping per-game app (process group $pgid)"
     pkill -TERM -u "$USER" -g "$pgid" || true
     for _ in $(seq "$GAME_EXIT_TIMEOUT"); do
         pgrep -u "$USER" -g "$pgid" >/dev/null || { log "Per-game app exited"; return 0; }
@@ -51,20 +55,21 @@ quit_game() {
     pkill -KILL -u "$USER" -g "$pgid" || true
 }
 
-log "Watching per-game apps: quit after ${IDLE_LIMIT}s without a streaming client"
+log "Watching per-game apps: quit after ${DEFAULT_IDLE_LIMIT}s (or the game's idle_quit_seconds) without a streaming client"
 idle_pgid=""
 idle_since=0
 while true; do
-    pgid="$(game_pgid)"
+    pgid="" limit=""
+    read -r pgid limit < <(game_app) || true
     if [[ -z "$pgid" ]] || (( $(encoder_sessions) > 0 )); then
         [[ -n "$idle_pgid" ]] && log "Client streaming again (or app ended); idle timer cleared"
         idle_pgid=""
     elif [[ "$pgid" != "$idle_pgid" ]]; then
         idle_pgid="$pgid"
         idle_since="$(date +%s)"
-        log "Per-game app (process group $pgid) has no streaming client; quitting it in ${IDLE_LIMIT}s"
-    elif (( $(date +%s) - idle_since >= IDLE_LIMIT )); then
-        quit_game "$pgid"
+        log "Per-game app (process group $pgid) has no streaming client; quitting it in ${limit}s"
+    elif (( $(date +%s) - idle_since >= limit )); then
+        quit_game "$pgid" "$limit"
         idle_pgid=""
     fi
     sleep "$POLL_SECONDS"
