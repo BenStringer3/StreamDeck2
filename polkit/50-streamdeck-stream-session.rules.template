@@ -1,0 +1,12 @@
+// The stream sway has a logind session (on seat-stream) as __STREAM_USER__. logind counts it as
+// another user logged in, so suspending, powering off or rebooting would need the *-multiple-sessions
+// actions, which default to admin authentication: the desktop's power menu would ask for a
+// password, and a suspend from a system service (an idle-suspend policy running as the desktop
+// user) would be refused. __BUDDY_USER__ owns this machine's desktop; the stream session is a
+// service, not a person who could lose work. Installed by install.sh with STREAM_BACKEND=sway.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "__BUDDY_USER__" &&
+        /^org\.freedesktop\.login1\.(power-off|reboot|halt|suspend|hibernate)-multiple-sessions$/.test(action.id)) {
+        return polkit.Result.YES;
+    }
+});

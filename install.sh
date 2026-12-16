@@ -11,9 +11,9 @@ source "$REPO_ROOT/scripts/lib.sh"
 # Configuration (BUDDY_USER defaults to user who ran sudo; see docs/installing.md)
 STREAM_USER="${STREAM_USER:-streamdeck}"
 STREAM_DISPLAY="${STREAM_DISPLAY:-:99}"
-# Display server Sunshine captures (see docs/architecture.md): sway (headless sway + Xwayland; game
-# frames stay on the GPU, but Moonlight keyboard/mouse do not reach it) or xorg (dummy-driver Xorg
-# on STREAM_DISPLAY; full input, but Wine/Proton copies every frame through the CPU).
+# Display server Sunshine captures (see docs/architecture.md): sway (headless sway + Xwayland on a
+# logind seat of its own; game frames stay on the GPU) or xorg (dummy-driver Xorg on
+# STREAM_DISPLAY; Wine/Proton copies every frame through the CPU).
 STREAM_BACKEND="${STREAM_BACKEND:-sway}"
 [[ "$STREAM_BACKEND" == sway || "$STREAM_BACKEND" == xorg ]] || log_fatal "STREAM_BACKEND must be sway or xorg (got: $STREAM_BACKEND)"
 # BUDDY_USER: env (or prior export), else SUDO_USER from sudo(8). If BUDDY_USER is root but sudo was used, prefer SUDO_USER.
@@ -369,6 +369,33 @@ if ! compgen -G "$REPO_ROOT/udev/*.rules.template" >/dev/null && ! compgen -G "$
     log_warn "No udev rules (templates or static) found in: $REPO_ROOT/udev/"
 fi
 
+# Stream seat (sway): a logind seat whose master is vkms, the kernel's virtual KMS card, holding
+# Sunshine's keyboard and mice, so they reach the stream sway and not the desktop on seat0
+# (udev/sway/72-streamdeck-stream-seat.rules). The desktop user may suspend and power off while
+# the stream user's session exists (polkit/50-streamdeck-stream-session.rules.template).
+STREAM_SEAT=seat-stream
+SEAT_RULE=/etc/udev/rules.d/72-streamdeck-stream-seat.rules
+VKMS_LOAD=/etc/modules-load.d/streamdeck-vkms.conf
+STREAM_SESSION_RULE=/etc/polkit-1/rules.d/50-streamdeck-stream-session.rules
+if [[ "$STREAM_BACKEND" == sway ]]; then
+    install -m 0644 "$REPO_ROOT/udev/sway/72-streamdeck-stream-seat.rules" "$SEAT_RULE"
+    echo vkms > "$VKMS_LOAD"
+    sed -e "s|__STREAM_USER__|$STREAM_USER|g" -e "s|__BUDDY_USER__|$BUDDY_USER|g" \
+        "$REPO_ROOT/polkit/50-streamdeck-stream-session.rules.template" > "$STREAM_SESSION_RULE"
+    chmod 0644 "$STREAM_SESSION_RULE"
+    udevadm control --reload-rules
+    modprobe vkms || log_fatal "Cannot load the vkms kernel module (CONFIG_DRM_VKMS), which the stream seat needs"
+    udevadm trigger --subsystem-match=drm --subsystem-match=input
+    udevadm settle
+    loginctl show-seat "$STREAM_SEAT" >/dev/null 2>&1 \
+        || log_fatal "logind did not create $STREAM_SEAT from vkms (loginctl seat-status $STREAM_SEAT; udevadm info /sys/class/drm/card*)"
+    log_info "Stream seat $STREAM_SEAT ready (vkms; $(basename "$SEAT_RULE"), $(basename "$STREAM_SESSION_RULE"))"
+else
+    rm -f "$SEAT_RULE" "$VKMS_LOAD" "$STREAM_SESSION_RULE"
+    udevadm control --reload-rules
+    udevadm trigger --subsystem-match=drm --subsystem-match=input
+fi
+
 # Install Xorg config
 log_info "Installing Xorg configuration..."
 XORG_CONF="/etc/X11/xorg.conf.d/99-streamdeck.conf"
@@ -630,6 +657,14 @@ else
 fi
 
 if [[ "$STREAM_BACKEND" == sway ]]; then
+    # The stream sway's logind session is the active one on the stream seat (its input depends on it).
+    seat_session="$(loginctl show-seat "$STREAM_SEAT" -p ActiveSession --value 2>/dev/null || true)"
+    if [[ -n "$seat_session" ]] && [[ "$(loginctl show-session "$seat_session" -p Name --value)" == "$STREAM_USER" ]]; then
+        log_info "✓ sway's session $seat_session is active on $STREAM_SEAT"
+    else
+        log_error "✗ No active $STREAM_USER session on $STREAM_SEAT: sway gets no keyboard or mouse (loginctl seat-status $STREAM_SEAT; journalctl -u streamdeck-sway)"
+        HEALTH_FAILED=1
+    fi
     # Sway publishes its Xwayland display only after the buddy user is allowed on it.
     if XWAYLAND_DISPLAY="$(cat /run/streamdeck-sway/display 2>/dev/null)" \
         && sudo -u "$BUDDY_USER" DISPLAY="$XWAYLAND_DISPLAY" xhost &>/dev/null; then
@@ -664,21 +699,22 @@ else
     HEALTH_FAILED=1
 fi
 
-# Input isolation: Sunshine creates its keyboard and mice when it starts. Each must carry the udev
-# rule's LIBINPUT_IGNORE_DEVICE, or the desktop compositor takes Moonlight's input. No device at
-# all means Sunshine renamed them: update the patterns in scripts/lib.sh and the udev/Xorg templates.
+# Input isolation: Sunshine creates its keyboard and mice when it starts. Each must be on the stream
+# seat (sway) or carry the udev rule's LIBINPUT_IGNORE_DEVICE, or the desktop compositor takes
+# Moonlight's input. No device at all means Sunshine renamed them: update the patterns in
+# scripts/lib.sh and the udev/Xorg templates.
 SUNSHINE_EVENTS="$(sunshine_input_events)"
 LEAKING=""
 while IFS=$'\t' read -r event name; do
     [[ -n "$event" ]] || continue
     props="$(udevadm info -q property "/dev/input/$event")"
-    grep -qx 'LIBINPUT_IGNORE_DEVICE=1' <<< "$props" || LEAKING+=" $event ($name)"
+    grep -qx -e 'LIBINPUT_IGNORE_DEVICE=1' -e "ID_SEAT=$STREAM_SEAT" <<< "$props" || LEAKING+=" $event ($name)"
 done <<< "$SUNSHINE_EVENTS"
 if [[ -z "$SUNSHINE_EVENTS" ]]; then
     log_error "✗ No Sunshine input device named \"libvirtualhid *\" (scripts/lib.sh); Sunshine's names are in /sys/class/input/event*/device/name"
     HEALTH_FAILED=1
 elif [[ -n "$LEAKING" ]]; then
-    log_error "✗ Sunshine input devices reach the desktop (no LIBINPUT_IGNORE_DEVICE):$LEAKING"
+    log_error "✗ Sunshine input devices reach the desktop (neither on $STREAM_SEAT nor LIBINPUT_IGNORE_DEVICE):$LEAKING"
     HEALTH_FAILED=1
 else
     log_info "✓ Sunshine input devices hidden from the desktop: $(cut -f2 <<< "$SUNSHINE_EVENTS" | paste -sd, -)"

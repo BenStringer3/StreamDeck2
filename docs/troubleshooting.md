@@ -182,6 +182,21 @@ Moonlight client input (trackpad, mouse, keyboard) from the Steam Deck leaks int
 
 **If the issue persists after install:** The compositor retains open file descriptors from before the fix. Restarting Sunshine destroys and recreates the uinput devices, so libinput re-evaluates with the new LIBINPUT_IGNORE_DEVICE property. Verify with: `udevadm info -q property /sys/devices/virtual/input/inputN/eventM | grep LIBINPUT`.
 
+## sway: keyboard and mouse from the Deck do nothing
+
+The gamepad works but the trackpad cursor and keys do nothing in the game. The stream sway takes Sunshine's keyboard and mice through its logind session on `seat-stream`.
+
+**Diagnose:**
+- `loginctl seat-status seat-stream`: the seat lists the vkms card and Sunshine's `libvirtualhid` keyboard and mice, and `Sessions:` marks a `streamdeck` session active (`*`). No seat: `vkms` is not loaded (`lsmod | grep vkms`; the kernel needs `CONFIG_DRM_VKMS`) or `72-streamdeck-stream-seat.rules` is missing.
+- `udevadm info -q property /dev/input/eventN`: Sunshine's keyboard and mice carry `ID_SEAT=seat-stream`.
+- A session on the seat that is not sway's, e.g. after a manual `loginctl` login there, takes the seat: the active session must be the one whose leader is `streamdeck-sway`'s main PID (`systemctl show -p MainPID streamdeck-sway`).
+
+**Fix:** re-run `sudo ./install.sh`, which checks the seat and sway's active session.
+
+## sway: suspend or power-off asks for a password
+
+The stream user's session counts as another user logged in, so logind needs the `*-multiple-sessions` polkit actions. `/etc/polkit-1/rules.d/50-streamdeck-stream-session.rules` grants them to `BUDDY_USER`. If it is missing, re-run `sudo ./install.sh`; if `BUDDY_USER` is not the desktop user, re-run it with `BUDDY_USER=<desktop user>`.
+
 ## Xorg :99 does not have Sunshine device open (no input on Steam Deck)
 
 Desktop isolation passes (trackpad doesn't move PC cursor), but no input works on the Steam Deck stream — the cursor is motionless.

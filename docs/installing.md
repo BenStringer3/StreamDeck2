@@ -7,6 +7,8 @@
 - **Fedora** — Dependencies via `dnf`; Sunshine/Buddy as on Debian (manual or AppImage).
 - **Other** — Set `SKIP_DEPS=1` and install all dependencies manually, then run `sudo ./install.sh`.
 
+All need **systemd** (logind, user units) and, for the default sway backend, the kernel's **`vkms`** module (`CONFIG_DRM_VKMS`; `install.sh` stops with an error if it cannot load it): it gives the stream its own logind seat, so Moonlight's keyboard and mouse reach the stream and not your desktop.
+
 ## Install entry point
 
 ```bash

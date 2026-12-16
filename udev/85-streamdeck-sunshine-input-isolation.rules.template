@@ -23,8 +23,11 @@
 # The same patterns are in scripts/lib.sh (is_sunshine_input), which
 # install.sh's health check uses to catch a Sunshine release that renames them.
 #
+# On the sway backend, 72-streamdeck-stream-seat.rules puts the keyboard and mice on seat-stream,
+# where the stream sway's libinput must see them: this rule skips devices on that seat.
+#
 # IMPORTANT: Do NOT set ID_SEAT on parent devices. 73-seat-late.rules contains
 # IMPORT{parent}="ID_SEAT" which propagates it to child event nodes. Xorg on seat0
 # silently drops any device where ID_SEAT is set to a non-seat0 value.
 
-SUBSYSTEMS=="input", ATTRS{name}=="libvirtualhid *|Sunshine (libvirtualhid) *", GROUP="__STREAM_GROUP__", MODE="0660", ENV{LIBINPUT_IGNORE_DEVICE}="1", TAG+="seat"
+SUBSYSTEMS=="input", ATTRS{name}=="libvirtualhid *|Sunshine (libvirtualhid) *", ENV{ID_SEAT}!="seat-stream", GROUP="__STREAM_GROUP__", MODE="0660", ENV{LIBINPUT_IGNORE_DEVICE}="1", TAG+="seat"
