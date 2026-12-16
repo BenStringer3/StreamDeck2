@@ -24,6 +24,17 @@ The user who runs `sudo ./install.sh` is used as **BUDDY_USER** by default (the 
 BUDDY_USER=myuser sudo ./install.sh
 ```
 
+## Uninstall
+
+```bash
+sudo ./uninstall.sh --dry-run   # what it would remove and restore
+sudo ./uninstall.sh
+```
+
+`install.sh` records everything it puts on the system in `/etc/streamdeck/manifest`; `uninstall.sh` stops and disables the streamdeck units and removes exactly those files: units, udev and polkit rules, sudoers rules, the vkms module load, the `/usr/local/bin` wrappers, the MoonDeck Buddy AppImage fallback, and the PipeWire and Buddy drop-ins in `BUDDY_USER`'s home. It restores the two MoonDeck Buddy settings `install.sh` changed (`steam_exec_override`, `env_capture_regex`), re-enables a distribution `sunshine.service` it disabled, and turns off the stream user's linger.
+
+It keeps `STREAM_USER` and its home, which hold Sunshine's pairing with your Moonlight clients (a reinstall needs no re-pairing; remove them with `userdel -r streamdeck`), `/var/log/sunshine`, installed packages, and MoonDeck Buddy's own autostart (`MoonDeckBuddy --disable-autostart`).
+
 ## Environment variables (install)
 
 | Variable      | Default              | Description |

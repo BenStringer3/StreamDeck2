@@ -33,6 +33,7 @@ install_moondeckstream_wrapper() {
     sed -e "s|__REAL_BIN__|$real_bin|g" -e "s|__PRE_ARGS__|$pre_args|g" "$wrapper_src" > "$tmp"
     chmod +x "$tmp"
     mv "$tmp" "$wrapper_dest"
+    manifest_add file "$wrapper_dest"
     log_info "Installed MoonDeckStream wrapper (real_bin=$real_bin)"
 }
 
@@ -57,6 +58,9 @@ log_info "Probing system state..."
 # Disable system sunshine.service so streamdeck-sunshine is the only instance (avoids port/binding conflicts)
 if systemctl list-unit-files --type=service 2>/dev/null | grep -q '^sunshine.service'; then
     log_info "Disabling and stopping system sunshine.service (we use streamdeck-sunshine only)"
+    if systemctl is-enabled --quiet sunshine.service 2>/dev/null; then
+        manifest_add reenable sunshine.service
+    fi
     systemctl disable sunshine.service 2>/dev/null || true
     systemctl stop sunshine.service 2>/dev/null || true
 fi
@@ -154,6 +158,7 @@ done
 log_info "Installing MoonDeck Buddy..."
 # Fallback: install AppImage to stable path and create wrappers
 if [[ $BUDDY_INSTALLED -eq 0 ]] || ! command -v MoonDeckStream &>/dev/null; then
+    [[ -d "$MOONDECK_OPT_DIR" ]] || manifest_add dir "$MOONDECK_OPT_DIR"
     mkdir -p "$MOONDECK_OPT_DIR"
     # Resolve latest AppImage URL from GitHub releases (requires curl)
     MOONDECK_URL=""
@@ -169,6 +174,7 @@ if [[ $BUDDY_INSTALLED -eq 0 ]] || ! command -v MoonDeckStream &>/dev/null; then
         log_info "Downloading MoonDeck Buddy AppImage to $MOONDECK_APPIMAGE"
         curl -sL -o "$MOONDECK_APPIMAGE" "$MOONDECK_URL" || log_fatal "Failed to download MoonDeck Buddy AppImage"
         chmod +x "$MOONDECK_APPIMAGE"
+        manifest_add file "$MOONDECK_APPIMAGE"
     fi
     for bin in MoonDeckBuddy MoonDeckStream; do
         WRAPPER="/usr/local/bin/$bin"
@@ -181,6 +187,7 @@ if [[ $BUDDY_INSTALLED -eq 0 ]] || ! command -v MoonDeckStream &>/dev/null; then
 exec "$MOONDECK_APPIMAGE" --exec $bin "\$@"
 EOF
                 chmod +x "$WRAPPER"
+                manifest_add file "$WRAPPER"
                 log_info "Created $WRAPPER"
             fi
         fi
@@ -200,6 +207,7 @@ for bin in MoonDeckBuddy MoonDeckStream; do
             AUR_BIN=$(PATH=/usr/bin:/bin command -v "$bin" 2>/dev/null || true)
             if [[ -n "$AUR_BIN" ]]; then
                 ln -sf "$AUR_BIN" "$WRAPPER"
+                manifest_add file "$WRAPPER"
                 log_info "Linked $WRAPPER -> $AUR_BIN"
             fi
         fi
@@ -240,12 +248,16 @@ OVEREOF
             log_info "Added TMPDIR=/tmp to moondeckbuddy.service override"
         fi
     fi
+    if head -1 "$OVERRIDE_DIR/override.conf" | grep -q '^# Force headless mode so Buddy'; then
+        manifest_add file "$OVERRIDE_DIR/override.conf"
+    fi
     # PipeWire-Pulse TCP: enable localhost listener so Sunshine (STREAM_USER) can capture audio.
     # Sunshine's unit sets PULSE_SERVER=tcp:127.0.0.1:4713; this drop-in makes pipewire-pulse listen there.
     # See docs/audio-pipeline.md.
     PIPEWIRE_PULSE_DROPIN="/home/$BUDDY_USER/.config/pipewire/pipewire-pulse.conf.d"
     mkdir -p "$PIPEWIRE_PULSE_DROPIN"
     cp "$REPO_ROOT/pipewire/10-tcp-localhost.conf" "$PIPEWIRE_PULSE_DROPIN/10-tcp-localhost.conf"
+    manifest_add file "$PIPEWIRE_PULSE_DROPIN/10-tcp-localhost.conf"
     chown -R "$BUDDY_USER:$BUDDY_USER" "/home/$BUDDY_USER/.config/pipewire"
     log_info "Installed PipeWire-Pulse TCP drop-in for $BUDDY_USER (tcp:127.0.0.1:4713)"
     # Restart pipewire-pulse so the TCP listener takes effect immediately
@@ -260,6 +272,7 @@ OVEREOF
     if [[ -f "$STEAM_HEADLESS_SRC" ]]; then
         cp "$STEAM_HEADLESS_SRC" "$STEAM_HEADLESS_DEST"
         chmod +x "$STEAM_HEADLESS_DEST"
+        manifest_add file "$STEAM_HEADLESS_DEST"
         log_info "Installed steam-headless wrapper: $STEAM_HEADLESS_DEST"
     fi
 
@@ -269,6 +282,12 @@ OVEREOF
         SETTINGS_CHANGED=0
         # Set steam_exec_override to our headless wrapper (skips dialogs on the stream display)
         if ! grep -q '"steam_exec_override": "/usr/local/bin/steam-headless"' "$BUDDY_SETTINGS" 2>/dev/null; then
+            # The two values before the first change, for uninstall.sh (null: the key was absent).
+            BUDDY_ORIG="$STREAMDECK_STATE_DIR/buddy-settings.orig.json"
+            if [[ ! -f "$BUDDY_ORIG" ]]; then
+                jq '{steam_exec_override, env_capture_regex}' "$BUDDY_SETTINGS" > "$BUDDY_ORIG" \
+                    || log_fatal "Cannot read $BUDDY_SETTINGS to save its values before changing them"
+            fi
             TMPSET="${BUDDY_SETTINGS}.new.$$"
             python3 -c "
 import json, sys
@@ -285,6 +304,10 @@ with open(sys.argv[2], 'w') as f:
             SETTINGS_CHANGED=1
             log_info "Configured Buddy: steam_exec_override=/usr/local/bin/steam-headless, expanded env_capture_regex"
         fi
+    fi
+
+    if [[ -f "$BUDDY_SETTINGS" ]]; then
+        manifest_add buddy-settings "$BUDDY_SETTINGS"
     fi
 
     # Reload so override (e.g. TMPDIR=/tmp) is applied; restart so running Buddy picks up new env
@@ -334,6 +357,7 @@ SUDOERS_TEMPLATE="$REPO_ROOT/sudoers.d/streamdeck-steam.template"
 if [[ -f "$SUDOERS_TEMPLATE" ]]; then
     sed -e "s|__STREAM_USER__|$STREAM_USER|g" -e "s|__BUDDY_USER__|$BUDDY_USER|g" "$SUDOERS_TEMPLATE" > /etc/sudoers.d/streamdeck-steam
     chmod 0440 /etc/sudoers.d/streamdeck-steam
+    manifest_add file /etc/sudoers.d/streamdeck-steam
     visudo -c -f /etc/sudoers.d/streamdeck-steam || log_fatal "Invalid sudoers file"
     log_info "Sudoers configured for Steam access"
 else
@@ -347,6 +371,7 @@ for template in "$REPO_ROOT"/udev/*.rules.template; do
     basename_no_tpl="$(basename "$template" .rules.template)"
     out_name="${basename_no_tpl}.rules"
     sed "s|__STREAM_GROUP__|$STREAM_GROUP|g" "$template" > "/etc/udev/rules.d/$out_name"
+    manifest_add file "/etc/udev/rules.d/$out_name"
     log_info "Installed udev rule: $out_name"
 done
 for rule in "$REPO_ROOT"/udev/*.rules; do
@@ -356,6 +381,7 @@ for rule in "$REPO_ROOT"/udev/*.rules; do
     esac
     base="$(basename "$rule")"
     cp "$rule" "/etc/udev/rules.d/$base"
+    manifest_add file "/etc/udev/rules.d/$base"
     log_info "Installed udev rule: $base (static)"
 done
 if compgen -G "$REPO_ROOT/udev/*.rules.template" >/dev/null || compgen -G "$REPO_ROOT/udev/*.rules" >/dev/null; then
@@ -381,9 +407,11 @@ STREAM_SEAT=seat-stream
 VKMS_LOAD=/etc/modules-load.d/streamdeck-vkms.conf
 STREAM_SESSION_RULE=/etc/polkit-1/rules.d/50-streamdeck-stream-session.rules
 echo vkms > "$VKMS_LOAD"
+manifest_add file "$VKMS_LOAD"
 sed -e "s|__STREAM_USER__|$STREAM_USER|g" -e "s|__BUDDY_USER__|$BUDDY_USER|g" \
     "$REPO_ROOT/polkit/50-streamdeck-stream-session.rules.template" > "$STREAM_SESSION_RULE"
 chmod 0644 "$STREAM_SESSION_RULE"
+manifest_add file "$STREAM_SESSION_RULE"
 udevadm control --reload-rules
 modprobe vkms || log_fatal "Cannot load the vkms kernel module (CONFIG_DRM_VKMS), which the stream seat needs"
 udevadm trigger --subsystem-match=drm --subsystem-match=input
@@ -415,6 +443,7 @@ fi
 # MoonDeckStream app cmd is /usr/local/bin/MoonDeckStream (wrapper that kills stale PIDs and exec's real binary).
 log_info "Installing Sunshine apps.json..."
 install -m 0755 "$REPO_ROOT/scripts/streamdeck-xwayland-run.sh" /usr/local/bin/streamdeck-xwayland-run
+manifest_add file /usr/local/bin/streamdeck-xwayland-run
 APPS_JSON="$STREAM_HOME/.config/sunshine/apps.json"
 BUDDY_UID=""
 if id "$BUDDY_USER" &>/dev/null; then
@@ -469,9 +498,11 @@ if [[ -f "$GAMES_JSON" ]]; then
     chmod 0440 "$GAMES_SUDOERS.new"
     visudo -c -f "$GAMES_SUDOERS.new" >/dev/null || log_fatal "Generated sudoers is invalid: $GAMES_SUDOERS.new"
     mv "$GAMES_SUDOERS.new" "$GAMES_SUDOERS"
+    manifest_add file "$GAMES_SUDOERS"
 
     sed -e "s|__STREAM_USER__|$STREAM_USER|g" "$REPO_ROOT/polkit/50-streamdeck-inhibit.rules.template" > "$INHIBIT_RULE"
     chmod 0644 "$INHIBIT_RULE"
+    manifest_add file "$INHIBIT_RULE"
     # polkitd picks up rules.d changes itself; prove the stream user can now take the block.
     for _ in 1 2 3 4 5; do
         sudo -u "$STREAM_USER" systemd-inhibit --what=sleep --mode=block --who=streamdeck-install --why=check true 2>/dev/null && break
@@ -498,6 +529,7 @@ if [[ -f "$GAMES_JSON" ]]; then
     chown "$STREAM_USER:$STREAM_USER" "$APPS_JSON"
     log_info "Per-game apps installed: $(jq -r '[.[].name] | join(", ")' "$GAMES_JSON")"
     install -m 0755 "$REPO_ROOT/scripts/idle-quit.sh" /usr/local/bin/streamdeck-idle-quit
+    manifest_add file /usr/local/bin/streamdeck-idle-quit
 else
     rm -f "$GAMES_SUDOERS" "$INHIBIT_RULE"
 fi
@@ -519,6 +551,7 @@ substitute_systemd() {
         -e "s|__STREAM_UID__|$STREAM_UID|g" \
         -e "s|__RENDER_NODE__|${RENDER_NODE:-}|g" \
         "$src" > "$dest"
+    [[ "$dest" != /etc/* ]] || manifest_add file "$dest"
 }
 
 SUNSHINE_TPL="$REPO_ROOT/systemd/streamdeck-sunshine.service.template"
@@ -535,6 +568,7 @@ substitute_systemd "$REPO_ROOT/sway/config.template" "$STREAM_HOME/.config/sway/
 chown "$STREAM_USER:$STREAM_USER" "$STREAM_HOME/.config/sway/config"
 # Linger gives the stream user /run/user/<uid> (sway's sockets) and its user manager at boot.
 loginctl enable-linger "$STREAM_USER"
+manifest_add linger "$STREAM_USER"
 log_info "Installed streamdeck-sway.service and $STREAM_HOME/.config/sway/config"
 
 IDLE_QUIT_UNIT=/etc/systemd/system/streamdeck-idle-quit.service
@@ -554,8 +588,11 @@ systemctl daemon-reload
 log_info "Enabling services..."
 systemctl enable streamdeck-sway.service
 systemctl enable streamdeck-sunshine.service
+manifest_add unit streamdeck-sway.service
+manifest_add unit streamdeck-sunshine.service
 if [[ -f "$GAMES_JSON" ]]; then
     systemctl enable streamdeck-idle-quit.service
+    manifest_add unit streamdeck-idle-quit.service
 fi
 
 # Kill any stray Sunshine processes that might conflict
