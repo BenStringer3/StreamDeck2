@@ -1,9 +1,9 @@
 #!/bin/bash
-# Load install configuration: STREAM_USER, BUDDY_USER, STREAM_DISPLAY, STREAM_GROUP.
+# Load install configuration: STREAM_USER, BUDDY_USER, STREAM_GROUP.
 # Source this from scripts that need these values. Order: config file (if readable) -> env -> defaults.
 # Install writes /etc/streamdeck/install.conf (mode 644) so non-root scripts can read it.
 
-if [[ -n "${STREAM_USER:-}" && -n "${BUDDY_USER:-}" && -n "${STREAM_DISPLAY:-}" ]]; then
+if [[ -n "${STREAM_USER:-}" && -n "${BUDDY_USER:-}" ]]; then
     # Already fully set (e.g. by install.sh before sourcing)
     : no-op
 else
@@ -27,6 +27,5 @@ else
         BUDDY_USER="$SUDO_USER"
     fi
     BUDDY_USER="${BUDDY_USER:-${SUDO_USER:-}}"
-    STREAM_DISPLAY="${STREAM_DISPLAY:-:99}"
     STREAM_GROUP="${STREAM_GROUP:-$STREAM_USER}"
 fi

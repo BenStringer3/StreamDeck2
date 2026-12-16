@@ -57,7 +57,7 @@ This document defines the style and invariants for cursor-agent contributions to
 
 - Be specific about what failed
 - Provide next steps or references to documentation
-- Include relevant system state (e.g., "Xorg log shows: ...")
+- Include relevant system state (e.g., "sway's journal shows: ...")
 
 ## Documentation
 

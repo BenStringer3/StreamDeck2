@@ -46,7 +46,7 @@ Maintainers and anyone who wants a **guided end-to-end check** (re-runs install,
 
 | Doc | Purpose |
 |-----|--------|
-| [docs/architecture.md](docs/architecture.md) | How Xorg, Sunshine, Buddy, audio, and input isolation fit together (diagrams + repo map) |
+| [docs/architecture.md](docs/architecture.md) | How the stream sway, Sunshine, Buddy, audio, and input isolation fit together (diagrams + repo map) |
 | [docs/installing.md](docs/installing.md) | Distros, environment variables, GPU hints |
 | [docs/audio-pipeline.md](docs/audio-pipeline.md) | PipeWire TCP bridge and capture path |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Common failures and fixes |

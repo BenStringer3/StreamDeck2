@@ -1,5 +1,4 @@
-# StreamDeck stream seat (sway backend): Moonlight's keyboard and mouse reach the stream sway, and
-# only it. install.sh installs this rule only with STREAM_BACKEND=sway.
+# StreamDeck stream seat: Moonlight's keyboard and mouse reach the stream sway, and only it.
 #
 # logind creates a seat only for a "master-of-seat" device, which must be a graphics card. vkms is
 # the kernel's virtual KMS card (no hardware; loaded at boot from /etc/modules-load.d), so it gives

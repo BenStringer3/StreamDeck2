@@ -1,16 +1,11 @@
 # Sunshine configuration for Stream Deck streaming
-# Capture method (install.sh, from STREAM_BACKEND): wlr captures the headless sway output
-# (streamdeck-sway); x11 captures the dedicated dummy-driver Xorg display :99 (streamdeck-xorg).
-capture = __CAPTURE__
-
-# X11 display to capture with capture = x11 (must match the Xorg unit's DISPLAY)
-x11_display = :99
+# Capture the headless sway output (streamdeck-sway, 1280x800) through wlroots screencopy.
+capture = wlr
 
 # Encoder: NVIDIA NVENC hardware encoding
 encoder = nvenc
 
-# GPU for NVENC. capture = x11: PCI bus id (find with nvidia-smi -q | grep "Bus Id", format
-# 00000000:BB:DD.F). capture = wlr: the GPU's DRM render node (e.g. /dev/dri/renderD128).
+# GPU for NVENC: the GPU's DRM render node (e.g. /dev/dri/renderD128), the same one sway renders on.
 # Install substitutes __ADAPTER_NAME__ from ADAPTER_NAME env or detects it.
 adapter_name = __ADAPTER_NAME__
 
@@ -28,4 +23,4 @@ web_port = 47984
 # The system tray requires GTK and bwrap which aren't available in the stream user session
 system_tray = 0
 
-# Note: Resolution is controlled by Xorg configuration (1280x800)
+# Resolution: sway's headless output (sway/config.template)

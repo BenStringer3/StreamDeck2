@@ -4,13 +4,13 @@
 # !requiretty: Allow execution without a TTY (needed for systemd service)
 # env_keep: Preserve environment variables needed for Steam/Eden
 #   - PULSE_SINK: Direct audio to the StreamDeck-Bridge sink for capture
-#   - __NV_PRIME_RENDER_OFFLOAD, __GLX_*, __VK_*: GPU rendering on dummy X display
+#   - __NV_PRIME_RENDER_OFFLOAD, __GLX_*, __VK_*: GPU rendering on the stream display
 Defaults:__STREAM_USER__ !requiretty
 # Keep only the minimal environment required for the streaming session to launch apps correctly.
-# - DISPLAY: target the isolated dummy Xorg display (e.g. :99)
+# - DISPLAY: the stream sway's Xwayland display (set by streamdeck-xwayland-run)
 # - XDG_*: user session integration (PipeWire via XDG_RUNTIME_DIR; streaming-only Eden config via XDG_CONFIG_HOME)
 # - PULSE_SINK: route audio into the bridge/capture sink
-# - __NV_* / __GLX_* / __VK_*: NVIDIA PRIME offload for rendering on the dummy display
+# - __NV_* / __GLX_* / __VK_*: NVIDIA PRIME offload for rendering on the stream display
 # - SUNSHINE_LAUNCHED: MoonDeckStream stream helper only stays running if it sees a SUNSHINE.* env var
 # - TMPDIR: Qt shared-memory key path uses QDir::tempPath(); Buddy and MoonDeckStream must use the same path
 #   or MoonDeckStream cannot read ENV regex from Buddy → black screen, exit 256, Error 11 (see docs/troubleshooting.md)

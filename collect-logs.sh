@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-# Source shared library and install config (STREAM_USER, BUDDY_USER, STREAM_DISPLAY)
+# Source shared library and install config (STREAM_USER, BUDDY_USER)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR"
 source "$REPO_ROOT/scripts/lib.sh"
@@ -27,13 +27,11 @@ fi
 
 # Systemctl status
 log_info "Collecting systemctl status..."
-collect_systemctl_status streamdeck-xorg.service "$LOG_DIR/systemctl-xorg.status"
 collect_systemctl_status streamdeck-sway.service "$LOG_DIR/systemctl-sway.status"
 collect_systemctl_status streamdeck-sunshine.service "$LOG_DIR/systemctl-sunshine.status"
 
 # Journalctl logs
 log_info "Collecting journalctl logs..."
-collect_journalctl streamdeck-xorg.service "$LOG_DIR/journalctl-xorg.log" 200
 collect_journalctl streamdeck-sway.service "$LOG_DIR/journalctl-sway.log" 200
 loginctl seat-status seat-stream --no-pager > "$LOG_DIR/loginctl-seat-stream.txt" 2>&1 || true
 loginctl list-sessions --no-pager >> "$LOG_DIR/loginctl-seat-stream.txt" 2>&1 || true
@@ -51,38 +49,25 @@ else
     log_warn "Sunshine log directory not found: $SUNSHINE_LOG_DIR"
 fi
 
-# Xorg log
-log_info "Collecting Xorg log..."
-XORG_LOG="/var/log/$STREAM_USER/Xorg.99.log"
-if [[ -f "$XORG_LOG" ]]; then
-    cp "$XORG_LOG" "$LOG_DIR/Xorg.99.log"
-else
-    log_warn "Xorg log not found: $XORG_LOG"
-fi
-
-# Xorg config
-log_info "Collecting Xorg config..."
-XORG_CONF="/etc/X11/xorg.conf.d/99-streamdeck.conf"
-if [[ -f "$XORG_CONF" ]]; then
-    cp "$XORG_CONF" "$LOG_DIR/xorg.conf"
-else
-    log_warn "Xorg config not found: $XORG_CONF"
-fi
-
-# Installed udev rules (input isolation: verify GROUP matches stream user)
+# Installed udev rules (stream seat, input isolation)
 log_info "Collecting installed udev rules (streamdeck/sunshine)..."
 for f in /etc/udev/rules.d/*streamdeck* /etc/udev/rules.d/*sunshine*; do
     [[ -f "$f" ]] || continue
     sudo cp "$f" "$LOG_DIR/udev-$(basename "$f")" 2>/dev/null || true
 done
 
-# xrandr output
-log_info "Collecting xrandr output..."
-if check_xorg_display "$STREAM_DISPLAY"; then
-    DISPLAY="$STREAM_DISPLAY" xrandr --verbose > "$LOG_DIR/xrandr-verbose.txt" 2>&1 || true
-    DISPLAY="$STREAM_DISPLAY" xrandr --query > "$LOG_DIR/xrandr-query.txt" 2>&1 || true
+# The stream sway's outputs and inputs (its IPC socket belongs to the stream user)
+log_info "Collecting sway outputs and inputs..."
+SWAY_PID="$(systemctl show -p MainPID --value streamdeck-sway.service)"
+if [[ "$SWAY_PID" != 0 ]]; then
+    STREAM_UID="$(id -u "$STREAM_USER")"
+    for what in outputs inputs; do
+        sudo -u "$STREAM_USER" XDG_RUNTIME_DIR="/run/user/$STREAM_UID" \
+            SWAYSOCK="/run/user/$STREAM_UID/sway-ipc.$STREAM_UID.$SWAY_PID.sock" swaymsg -t "get_$what" \
+            > "$LOG_DIR/sway-$what.txt" 2>&1 || true
+    done
 else
-    log_warn "Cannot query xrandr - display $STREAM_DISPLAY not accessible"
+    log_warn "streamdeck-sway.service is not running; no sway outputs or inputs"
 fi
 
 # GPU state
@@ -265,8 +250,8 @@ fi
 
 # Systemd unit files
 log_info "Collecting systemd unit files..."
-if [[ -f /etc/systemd/system/streamdeck-xorg.service ]]; then
-    cp /etc/systemd/system/streamdeck-xorg.service "$LOG_DIR/streamdeck-xorg.service"
+if [[ -f /etc/systemd/system/streamdeck-sway.service ]]; then
+    cp /etc/systemd/system/streamdeck-sway.service "$LOG_DIR/streamdeck-sway.service"
 fi
 if [[ -f /etc/systemd/system/streamdeck-sunshine.service ]]; then
     cp /etc/systemd/system/streamdeck-sunshine.service "$LOG_DIR/streamdeck-sunshine.service"
@@ -274,7 +259,7 @@ fi
 
 # Process list
 log_info "Collecting process information..."
-ps aux | grep -E "(Xorg|sunshine)" | grep -v grep > "$LOG_DIR/processes.txt" 2>&1 || true
+ps aux | grep -E "(sway|Xwayland|sunshine)" | grep -v grep > "$LOG_DIR/processes.txt" 2>&1 || true
 
 # Input devices (for concurrency check)
 log_info "Collecting input device information..."
