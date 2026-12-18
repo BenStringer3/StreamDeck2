@@ -11,7 +11,7 @@ deck/setup.sh 192.168.1.20 "GTA VI"        # only these
 | Step | What it does |
 |---|---|
 | Moonlight | Installs the `com.moonlight_stream.Moonlight` flatpak for the user, if no Moonlight flatpak is installed |
-| Helpers | Installs `streamdeck-stream` and `steam-cef-eval` into `~/.local/bin` |
+| Launcher | Installs `streamdeck-stream` into `~/.local/bin` |
 | Pairing | If Moonlight is not paired with the host, prints a PIN: enter it at `https://<host>:47990/pin` within 5 minutes |
 | Shortcuts | One non-Steam shortcut per host app (not StreamDeck2's Desktop, Steam Big Picture and MoonDeckStream), running `streamdeck-stream <host-uuid> "<app>"`. Made through the running Steam client's debug port, so Steam saves them itself |
 

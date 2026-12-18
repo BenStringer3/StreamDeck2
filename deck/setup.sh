@@ -7,7 +7,7 @@
 # <host address> is the host's IP address (on the LAN, or on a VPN to stream away from home). Use an
 # IP: Moonlight runs as a flatpak and resolves names through the router only.
 #
-# 1. Installs Moonlight (flatpak, per user) and this directory's helpers into ~/.local/bin.
+# 1. Installs Moonlight (flatpak, per user) and streamdeck-stream into ~/.local/bin.
 # 2. Pairs Moonlight with the host when it is not paired yet: prints a PIN to enter in the host's
 #    Sunshine web UI.
 # 3. Adds a Steam shortcut for each app the host offers (or only the [app...] named), which starts
@@ -36,16 +36,15 @@ moonlight() {
     flatpak run --command=moonlight "${env[@]}" "$moonlight_app" "$@"
 }
 
-# 1. Moonlight and the helpers.
+# 1. Moonlight and streamdeck-stream.
 if ! flatpak info "$moonlight_app" > /dev/null 2>&1; then
     log "installing Moonlight"
     flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     flatpak install --user -y --noninteractive flathub "$moonlight_app"
 fi
 mkdir -p "$bin"
-for f in streamdeck-stream steam-cef-eval; do
-    cmp -s "$here/bin/$f" "$bin/$f" || { install -m 0755 "$here/bin/$f" "$bin/$f"; log "installed $bin/$f"; }
-done
+cmp -s "$here/bin/streamdeck-stream" "$bin/streamdeck-stream" \
+    || { install -m 0755 "$here/bin/streamdeck-stream" "$bin/streamdeck-stream"; log "installed $bin/streamdeck-stream"; }
 mkdir -p "$HOME/.config/streamdeck/wake.d"
 
 # 2. Pairing. `moonlight list` prints the host's apps once paired, and fails otherwise.
@@ -79,14 +78,14 @@ fi
 # Steam opens its CEF debug port (127.0.0.1:8080) only when this file exists as it starts.
 cef_flag="$HOME/.steam/steam/.cef-enable-remote-debugging"
 [ -f "$cef_flag" ] || { touch "$cef_flag"; log "created $cef_flag"; }
-"$bin/steam-cef-eval" 'typeof SteamClient' > /dev/null 2>&1 \
+"$here/bin/steam-cef-eval" 'typeof SteamClient' > /dev/null 2>&1 \
     || die "Steam's debug port is closed: restart Steam (or the Deck) so it reads $cef_flag, then run this again"
 
 js_string() { python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$1"; }
 exe="$(js_string "\"$bin/streamdeck-stream\"")" dir="$(js_string "\"$bin\"")"
 for app in "${wanted[@]}"; do
     name="$(js_string "$app")" opts="$(js_string "$uuid \"$app\"")"
-    appid="$("$bin/steam-cef-eval" "(async () => {
+    appid="$("$here/bin/steam-cef-eval" "(async () => {
         const existing = appStore.allApps.find(a => a.app_type == 1073741824 && a.display_name == $name);
         const appid = existing ? existing.appid : await SteamClient.Apps.AddShortcut($name, $exe, $dir, $opts);
         SteamClient.Apps.SetShortcutName(appid, $name);
