@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""Wake a sleeping Sunshine host, wait out its post-resume network bounce, then stream.
+
+Usage: streamdeck-stream <host-uuid> <app-name>
+       streamdeck-stream --wake <host-uuid>       (wake and settle only, then exit)
+       streamdeck-stream --host-uuid <address>    (print the UUID of the paired host at that address)
+       streamdeck-stream --stats <stream-log>     (wait for a stream's stats and log them)
+
+deck/setup.sh points a Steam shortcut at this for each app the host offers.
+
+NetworkManager takes Wake-on-LAN NICs down on resume, not before suspend
+(`do_sleep_wake` in nm-manager.c), so a host woken by WoL drops off the LAN for
+4-12 s about 15 s after it first answers. Sunshine's ENet control channel gives
+up after ~5 s, so a stream started before that bounce dies with Moonlight's
+"Connection terminated, Error code: -1". This wrapper starts Moonlight only
+after the bounce, or immediately when the host was already awake.
+
+The host is probed at each address Moonlight knows for it, LAN first, then the
+manual one (an address added by hand, e.g. a VPN address), then the remote one;
+Moonlight itself streams over the first of them that answers. A sleeping host is
+woken by a WoL broadcast to the MAC Moonlight stored for it, which reaches it on
+the same LAN only. Every executable in ~/.config/streamdeck/wake.d/ also runs at
+each WoL (every WOL_RESEND_S), for wake paths of your own, such as a machine at
+home that sends the WoL when the Deck is away. A hook gets the host as
+STREAMDECK_HOST_UUID and STREAMDECK_HOST_MAC (aa:bb:..., empty when Moonlight has
+none), has WAKE_HOOK_TIMEOUT_S to finish, and its failure is logged, not fatal.
+
+Moonlight runs with --quit-after: a stream that ends normally (Moonlight's own
+quit, the host app exiting) quits the host app, while a stream that drops (the
+Deck sleeping, Wi-Fi lost) leaves it running for a resume. Steam's "Exit game"
+kills Moonlight before it can quit the app, so this wrapper stays Moonlight's
+parent and on Steam's SIGTERM or SIGINT quits the host app itself with `moonlight quit`.
+The quit runs as its own user unit, outside the processes Steam is ending, and
+without a display. Steam kills what is left of the game about 2 s after its
+signal, before Moonlight has logged its stats, so a second user unit
+(--stats) waits for them in the stream's log.
+
+Moonlight also runs with --no-vsync. Without frame pacing, Moonlight renders
+each decoded frame as it comes; with V-Sync, that present blocks until the
+Deck's next refresh, and a frame that arrives meanwhile is dropped (the
+overlay's "rendering time (including monitor V-sync latency)" and "frames
+dropped due to network jitter"). Without V-Sync the present returns at once and
+gamescope puts the newest frame on the panel, at its next refresh or, with the
+Deck's Allow Tearing on, at once.
+
+Moonlight streams at 30 Mbit/s (--bitrate). About three quarters of the bitrate
+reaches the encoder as video; the rest pays for audio and error correction.
+Moonlight's default for 1280x800 at 60 FPS, 11 Mbit/s, gives Sunshine 8 Mbit/s
+of HEVC, which smears foliage and water into blocks in motion. The Deck's Wi-Fi
+link carries many times 30 Mbit/s.
+
+Host address, port and MAC come from Moonlight's own host list. Log:
+~/.local/state/streamdeck-stream.log, which also gets the stats Moonlight
+logs as a stream ends (network latency, host processing latency, frames dropped
+and decode time) on one "stream stats" line. Moonlight's own log of each stream
+is in ~/.local/state/streamdeck-streams/, the last 20 kept.
+"""
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+MOONLIGHT_CONF = Path.home() / ".var/app/com.moonlight_stream.Moonlight/config/Moonlight Game Streaming Project/Moonlight.conf"
+LOG_PATH = Path.home() / ".local/state/streamdeck-stream.log"
+WAKE_HOOKS = Path.home() / ".config/streamdeck/wake.d"
+MOONLIGHT_CMD = ["flatpak", "run", "--branch=stable", "--arch=x86_64", "--command=moonlight"]
+MOONLIGHT_APP = "com.moonlight_stream.Moonlight"
+BITRATE_KBPS = 30000
+STREAM_LOG_DIR = Path.home() / ".local/state/streamdeck-streams"
+STREAM_LOGS_KEPT = 20
+QUIT_TIMEOUT_S = 30     # `moonlight quit` seeks the host for up to 10 s; a failed quit waits on a dialog
+STATS_TIMEOUT_S = 20    # Steam's signal -> Moonlight has logged its stats; observed ~2 s
+STATS_RE = re.compile(r"Global video stats\n-+\n(.*?)\n\n", re.S)
+POLL_S = 0.5
+
+PROBE_TIMEOUT_S = 0.5
+WAKE_DEADLINE_S = 120   # WoL -> host answering; an S3 resume takes ~12 s
+BOUNCE_WINDOW_S = 40    # host answering -> bounce starts; observed ~12 s
+BOUNCE_DEADLINE_S = 40  # bounce start -> host answering again; observed 4-12 s
+WOL_RESEND_S = 5
+DEFAULT_HTTP_PORT = 47989
+WAKE_HOOK_TIMEOUT_S = 5
+
+
+def log(msg: str) -> None:
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+    print(line, file=sys.stderr)
+    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with LOG_PATH.open("a") as f:
+        f.write(line + "\n")
+
+
+def qt_bytearray(value: str) -> bytes:
+    """Decode a QSettings `@ByteArray(...)` literal (raw chars plus \\xHH escapes)."""
+    m = re.fullmatch(r"@ByteArray\((.*)\)", value)
+    if not m:
+        raise ValueError(f"not a Qt ByteArray: {value!r}")
+    body, out, i = m.group(1), bytearray(), 0
+    while i < len(body):
+        if body.startswith("\\x", i):
+            out.append(int(body[i + 2:i + 4], 16))
+            i += 4
+        elif body[i] == "\\":
+            out.extend({"0": b"\0", "\\": b"\\", '"': b'"'}[body[i + 1]])
+            i += 2
+        else:
+            out.extend(body[i].encode("latin-1"))
+            i += 1
+    return bytes(out)
+
+
+Endpoint = tuple[str, int]
+
+
+def host_entry(uuid: str) -> tuple[list[Endpoint], bytes | None]:
+    """Return the (address, http port) pairs, LAN first, and the MAC of the Moonlight host with this UUID.
+
+    The MAC is None when Moonlight has none: Sunshine reports a blank MAC when it is polled over an
+    interface without one (tailscale0), and Moonlight then stores that over the real one."""
+    fields: dict[str, dict[str, str]] = {}
+    for line in MOONLIGHT_CONF.read_text(encoding="latin-1").splitlines():
+        m = re.fullmatch(r"(\d+)\\((?:local|manual|remote)(?:address|port)|mac|uuid)=(.*)", line)
+        if m:
+            fields.setdefault(m.group(1), {})[m.group(2)] = m.group(3)
+    for host in fields.values():
+        if host.get("uuid", "").upper() == uuid.upper():
+            mac = qt_bytearray(host.get("mac", "@ByteArray()"))
+            if len(mac) != 6 or not any(mac):
+                mac = None
+            endpoints: list[Endpoint] = []
+            for kind in ("local", "manual", "remote"):
+                addr = host.get(f"{kind}address", "")
+                endpoint = (addr, int(host.get(f"{kind}port") or DEFAULT_HTTP_PORT))
+                if addr and endpoint not in endpoints:
+                    endpoints.append(endpoint)
+            if not endpoints:
+                raise ValueError(f"host {uuid}: no address in {MOONLIGHT_CONF}")
+            return endpoints, mac
+    raise KeyError(f"host {uuid} not in {MOONLIGHT_CONF}")
+
+
+def first_answering(endpoints: list[Endpoint]) -> Endpoint | None:
+    return next((e for e in endpoints if answering(*e)), None)
+
+
+def fmt(endpoints: list[Endpoint]) -> str:
+    return ", ".join(f"{a}:{p}" for a, p in endpoints)
+
+
+def answering(addr: str, port: int) -> bool:
+    try:
+        with socket.create_connection((addr, port), timeout=PROBE_TIMEOUT_S):
+            return True
+    except OSError:
+        return False
+
+
+def send_wol(addr: str, mac: bytes) -> None:
+    packet = b"\xff" * 6 + mac * 16
+    subnet_bcast = addr.rsplit(".", 1)[0] + ".255"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for target in ("255.255.255.255", subnet_bcast):
+            s.sendto(packet, (target, 9))
+
+
+def wait_until(predicate, deadline_s: float, on_tick=None) -> bool:
+    end = time.monotonic() + deadline_s
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        if on_tick:
+            on_tick()
+        time.sleep(0.25)
+    return False
+
+
+def wake_hooks() -> list[Path]:
+    return sorted(p for p in WAKE_HOOKS.glob("*") if p.is_file() and os.access(p, os.X_OK))
+
+
+def run_wake_hooks(hooks: list[Path], uuid: str, mac: bytes | None) -> None:
+    env = {**os.environ, "STREAMDECK_HOST_UUID": uuid, "STREAMDECK_HOST_MAC": mac.hex(":") if mac else ""}
+    for hook in hooks:
+        try:
+            done = subprocess.run([str(hook)], env=env, capture_output=True, text=True, timeout=WAKE_HOOK_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            log(f"wake hook {hook.name} still running after {WAKE_HOOK_TIMEOUT_S} s; killed")
+            continue
+        if done.returncode:
+            log(f"wake hook {hook.name} exited {done.returncode}: {done.stderr.strip()}")
+
+
+def wake_and_settle(uuid: str, endpoints: list[Endpoint], mac: bytes | None) -> Endpoint:
+    """Wake the host, wait out its post-resume bounce, and return the endpoint that answered."""
+    hooks = wake_hooks()
+    if not mac and not hooks:
+        raise RuntimeError(f"{fmt(endpoints)} not answering, and there is no way to wake it: Moonlight has "
+                           f"no MAC for the host and {WAKE_HOOKS} has no hooks. Wake it by hand, or open "
+                           "Moonlight once while on the host's LAN so it learns the MAC.")
+    lan = f"WoL to {mac.hex(':')}" if mac else "no LAN WoL (Moonlight has no MAC for the host)"
+    log(f"{fmt(endpoints)} not answering; {lan}; wake hooks: {', '.join(h.name for h in hooks) or 'none'}")
+    last_wol = 0.0
+
+    def resend() -> None:
+        nonlocal last_wol
+        if time.monotonic() - last_wol >= WOL_RESEND_S:
+            if mac:
+                send_wol(endpoints[0][0], mac)
+            run_wake_hooks(hooks, uuid, mac)
+            last_wol = time.monotonic()
+
+    t0 = time.monotonic()
+    found: Endpoint | None = None
+
+    def probe() -> bool:
+        nonlocal found
+        found = first_answering(endpoints)
+        return found is not None
+
+    if not wait_until(probe, WAKE_DEADLINE_S, resend):
+        raise TimeoutError(f"{fmt(endpoints)} did not answer within {WAKE_DEADLINE_S} s of WoL")
+    addr, port = found
+    log(f"host answering at {addr}:{port} after {time.monotonic() - t0:.1f} s; waiting for the post-resume network bounce")
+
+    t1 = time.monotonic()
+    if not wait_until(lambda: not answering(addr, port), BOUNCE_WINDOW_S):
+        log(f"no bounce within {BOUNCE_WINDOW_S} s of first answer; streaming anyway")
+        return addr, port
+    log(f"bounce started {time.monotonic() - t1:.1f} s after first answer")
+
+    t2 = time.monotonic()
+    if not wait_until(lambda: answering(addr, port), BOUNCE_DEADLINE_S):
+        raise TimeoutError(f"{addr}:{port} did not come back within {BOUNCE_DEADLINE_S} s of the bounce")
+    log(f"host back after {time.monotonic() - t2:.1f} s offline")
+    return addr, port
+
+
+def quit_host_app(addr: str) -> None:
+    """Quit the app running on the host, from a user unit that outlives this process."""
+    unit = run_detached("moonlight-quit", QUIT_TIMEOUT_S,
+                        [*MOONLIGHT_CMD, "--env=QT_QPA_PLATFORM=offscreen", MOONLIGHT_APP, "quit", addr])
+    log(f"quitting the host app on {addr} (user unit {unit})")
+
+
+def run_detached(prefix: str, runtime_max_s: int, cmd: list[str]) -> str:
+    """Run cmd as a transient user unit, outside the processes Steam ends with the game."""
+    unit = f"{prefix}-{time.time_ns()}"
+    subprocess.run(["systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}",
+                    f"--property=RuntimeMaxSec={runtime_max_s}", *cmd], check=True)
+    return unit
+
+
+def new_stream_log() -> Path:
+    """Open a log file for this stream's Moonlight output, keeping the newest STREAM_LOGS_KEPT."""
+    STREAM_LOG_DIR.mkdir(parents=True, exist_ok=True)
+    path = STREAM_LOG_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}.log"
+    path.touch()
+    for old in sorted(STREAM_LOG_DIR.glob("*.log"))[:-STREAM_LOGS_KEPT]:
+        old.unlink()
+    return path
+
+
+def log_stream_stats(stream_log: Path, wait_s: float = 0.0) -> None:
+    """Copy the stats Moonlight logs as a stream ends into this wrapper's log, on one line."""
+    deadline = time.monotonic() + wait_s
+    while not (m := STATS_RE.search(stream_log.read_text(errors="replace"))) and time.monotonic() < deadline:
+        time.sleep(POLL_S)
+    if m:
+        log("stream stats: " + "; ".join(m.group(1).splitlines()))
+    else:
+        log(f"no stream stats in {stream_log}")
+
+
+def stream(uuid: str, app: str, addr: str) -> int:
+    stream_log = new_stream_log()
+    with stream_log.open("w") as out:
+        moonlight = subprocess.Popen(
+            [*MOONLIGHT_CMD, MOONLIGHT_APP, "stream", "--quit-after", "--no-vsync",
+             "--bitrate", str(BITRATE_KBPS), uuid, app],
+            stdout=out, stderr=subprocess.STDOUT)
+    stopped: list[int] = []
+
+    # Steam's Exit Game sends both SIGTERM and SIGINT, in either order and close together, to every
+    # process of the game. The handler only records the first; the code below acts on it once.
+    def exit_game(signum: int, _frame) -> None:
+        if not stopped:
+            stopped.append(signum)
+
+    signal.signal(signal.SIGTERM, exit_game)
+    signal.signal(signal.SIGINT, exit_game)
+    # Polled rather than waited on: a blocking wait() would not return when a signal arrives.
+    while moonlight.poll() is None and not stopped:
+        time.sleep(POLL_S)
+    if not stopped:
+        log_stream_stats(stream_log)
+        return moonlight.returncode
+    log(f"Steam ended {app!r} (signal {stopped[0]})")
+    quit_host_app(addr)
+    unit = run_detached("moonlight-stats", STATS_TIMEOUT_S + 10,
+                        [str(Path(__file__).resolve()), "--stats", str(stream_log)])
+    log(f"logging the stream stats from user unit {unit}")
+    moonlight.terminate()
+    return 128 + stopped[0]
+
+
+def host_uuid(address: str) -> str:
+    """The UUID of the paired host that Moonlight knows at this address."""
+    hosts: dict[str, dict[str, str]] = {}
+    for line in MOONLIGHT_CONF.read_text(encoding="latin-1").splitlines():
+        m = re.fullmatch(r"(\d+)\\(\w+)=(.*)", line)
+        if m:
+            hosts.setdefault(m.group(1), {})[m.group(2)] = m.group(3)
+    for host in hosts.values():
+        if address in (host.get(f"{kind}address") for kind in ("local", "manual", "remote", "ipv6")):
+            return host["uuid"]
+    raise KeyError(f"no host at {address} in {MOONLIGHT_CONF}")
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        sys.exit("\n".join(__doc__.strip().splitlines()[2:6]))
+    if sys.argv[1] == "--host-uuid":
+        print(host_uuid(sys.argv[2]))
+        return
+    if sys.argv[1] == "--wake":
+        endpoints, mac = host_entry(sys.argv[2])
+        if awake := first_answering(endpoints):
+            log(f"{awake[0]}:{awake[1]} already awake")
+        else:
+            wake_and_settle(sys.argv[2], endpoints, mac)
+        return
+    if sys.argv[1] == "--stats":
+        log_stream_stats(Path(sys.argv[2]), STATS_TIMEOUT_S)
+        return
+    uuid, app = sys.argv[1], sys.argv[2]
+    endpoints, mac = host_entry(uuid)
+    if awake := first_answering(endpoints):
+        addr, port = awake
+        log(f"{addr}:{port} already awake; streaming {app!r}")
+    else:
+        addr, port = wake_and_settle(uuid, endpoints, mac)
+        log(f"streaming {app!r} via {addr}")
+    sys.exit(stream(uuid, app, addr))
+
+
+if __name__ == "__main__":
+    main()

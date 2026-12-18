@@ -56,7 +56,7 @@ Other scripts (`collect-logs.sh`, `check-input-pipeline.sh`, `test-full-cycle.sh
 
 ## Per-game Sunshine apps
 
-A per-game app lets a Moonlight client start one game directly, e.g. from a Steam Deck library shortcut running `moonlight stream <host> "<name>"`. The game's lifetime follows the stream:
+A per-game app lets a Moonlight client start one game directly, e.g. from the Steam Deck library shortcuts [`deck/setup.sh`](deck.md) makes. The game's lifetime follows the stream:
 
 - **Start:** Moonlight wakes the host (Wake-on-LAN to the paired host's MAC) and Sunshine runs the game's command as `BUDDY_USER` under `systemd-inhibit --what=sleep --mode=block`, so the host cannot suspend mid-stream.
 - **Quit:** when the client quits the app (Moonlight's *Quit app after stream* setting, or quitting from the Moonlight menu), Sunshine asks the game to exit, waits `exit-timeout` (10 s), then terminates it. `systemd-inhibit` exits with the game and the sleep block is released.

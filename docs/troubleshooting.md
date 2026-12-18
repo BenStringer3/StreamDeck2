@@ -219,3 +219,14 @@ While a per-game app runs, `systemd-inhibit --list` must show a `block` sleep lo
 ## Per-game app: game runs but ignores the controller
 
 Without Steam in the launch path there is no Steam Input virtual pad. The game sees Sunshine's virtual controller directly; on Linux it enumerates as **"Xbox Series X Controller"** (SDL) / `Sunshine (libvirtualhid) X-Box Series Controller` (evdev). Bind the game to that device. For RPCS3, use the **SDL** handler with device `Xbox Series X Controller 1`. SDL maps by button role, so the bindings don't depend on the virtual device's evdev codes.
+
+## Deck: a shortcut returns straight to the library
+
+The shortcut's `streamdeck-stream` failed before Moonlight started. Its reason is the last lines of `~/.local/state/streamdeck-stream.log` on the Deck; Steam's `~/.steam/steam/logs/console_log.txt` has the traceback. Common reasons:
+
+- **Host not answering and no way to wake it:** Moonlight has no MAC for the host and `~/.config/streamdeck/wake.d/` is empty. See [wake hooks](deck.md#wake-hooks).
+- **`host … not in Moonlight.conf`:** the host was removed from Moonlight or re-paired with a new identity. Re-run `deck/setup.sh <host IP>`.
+
+## Deck: `deck/setup.sh` says Steam's debug port is closed
+
+Steam reads `~/.steam/steam/.cef-enable-remote-debugging` only as it starts. The script creates the file; restart Steam (or the Deck) and run it again.
