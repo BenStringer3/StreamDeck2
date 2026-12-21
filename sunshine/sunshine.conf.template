@@ -4,6 +4,13 @@ capture = wlr
 
 # Encoder: NVIDIA NVENC hardware encoding
 encoder = nvenc
+# NVENC quality. Sunshine's defaults (P1, single-frame VBV, no spatial AQ) smear busy scenes such
+# as foliage, worst while the camera pans. The encoder is its own block on the card, so a slower
+# preset costs the game no frame rate; it adds a few ms of encode latency at 1280x800.
+nvenc_preset = 5
+nvenc_spatial_aq = enabled
+# A frame may use up to 2x its share of the bitrate. Higher values risk packet loss on Wi-Fi.
+nvenc_vbv_increase = 100
 
 # GPU for NVENC: the GPU's DRM render node (e.g. /dev/dri/renderD128), the same one sway renders on.
 # Install substitutes __ADAPTER_NAME__ from ADAPTER_NAME env or detects it.
