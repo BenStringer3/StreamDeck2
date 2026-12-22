@@ -4,6 +4,9 @@ output HEADLESS-1 mode 1280x800@60Hz position 0 0
 xwayland force
 default_border none
 default_floating_border none
+# Sunshine's screencopy draws the pointer into the stream. Games here are played with a pad, so hide
+# it once the trackpad has been still for half a second.
+seat * hide_cursor 500
 # Games run as __BUDDY_USER__: let its X clients in (xhost; Wine also needs write access to the
 # socket file, which wlroots creates 0755), then publish the display number Xwayland got
 # (streamdeck-xwayland-run reads it). Publishing last means no app starts before access is granted.
