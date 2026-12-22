@@ -31,6 +31,11 @@ assert got_mac.hex(":") == "60:cf:84:77:24:9f", got_mac.hex(":")
 assert m.host_uuid(VPN_ADDR) == UUID and m.host_uuid("1.2.3.4") == "OTHER"
 assert m.first_answering(eps) == (VPN_ADDR, VPN_PORT)  # away from the LAN: the address that answers
 
+# Bitrate: full on the LAN, lower over Tailscale, the internet or a hostname.
+assert m.bitrate_kbps("192.168.2.199") == m.BITRATE_KBPS
+for addr in ("100.75.160.25", "79.219.253.123", "omarchy"):
+    assert m.bitrate_kbps(addr) == m.REMOTE_BITRATE_KBPS, addr
+
 # Asleep host with no MAC: a wake hook is the only way, and it gets the host in its environment.
 conf.write_text(conf.read_text().replace(mac, r"@ByteArray(\0)"))
 eps2, mac2 = m.host_entry(UUID)
